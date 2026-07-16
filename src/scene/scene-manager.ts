@@ -14,6 +14,32 @@ export interface CameraGesture {
   panY?: number;
 }
 
+interface SceneRenderer {
+  readonly domElement: Node;
+  outputColorSpace: string;
+  readonly shadowMap: { enabled: boolean };
+  setPixelRatio(ratio: number): void;
+  setSize(width: number, height: number, updateStyle?: boolean): void;
+  render(scene: THREE.Scene, camera: THREE.Camera): void;
+  dispose?(): void;
+}
+
+interface SceneResizeObserver {
+  observe(target: Element): void;
+  disconnect(): void;
+}
+
+export interface SceneManagerDependencies {
+  createRenderer?: (parameters: THREE.WebGLRendererParameters) => SceneRenderer;
+  createResizeObserver?: (callback: ResizeObserverCallback) => SceneResizeObserver;
+  requestFrame?: (callback: FrameRequestCallback) => number;
+  cancelFrame?: (handle: number) => void;
+  loadModel?: (url: string, onProgress: (fraction: number) => void) => Promise<GLTF>;
+}
+
+const ASSET_COUNT = 2;
+const LOADING_PROGRESS_CEILING = 0.99;
+
 export class AssetLoadError extends Error {
   readonly name = 'AssetLoadError';
 
@@ -73,9 +99,10 @@ export class SceneManager {
   private readonly camera = new THREE.PerspectiveCamera(35, 1, 0.1, 100);
   private readonly sculptureRoot = new THREE.Group();
   private readonly loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-  private renderer?: THREE.WebGLRenderer;
+  private readonly assetProgress = Array.from({ length: ASSET_COUNT }, () => 0);
+  private renderer?: SceneRenderer;
   private container?: HTMLElement;
-  private resizeObserver?: ResizeObserver;
+  private resizeObserver?: SceneResizeObserver;
   private animationFrame = 0;
   private paused = false;
   private progress = 0;
@@ -83,6 +110,7 @@ export class SceneManager {
   constructor(
     private readonly quality: QualityTier = 'medium',
     private readonly onLoadProgress?: (progress: number) => void,
+    private readonly dependencies: SceneManagerDependencies = {},
   ) {
     this.sculptureRoot.name = 'sculpture_root';
     this.scene.add(this.sculptureRoot);
@@ -94,28 +122,38 @@ export class SceneManager {
   }
 
   async mount(container: HTMLElement): Promise<void> {
-    this.container = container;
-    this.configureScene();
-    this.renderer = new THREE.WebGLRenderer({ alpha: false, antialias: this.quality !== 'low' });
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, this.quality === 'low' ? 1 : this.quality === 'high' ? 2 : 1.5));
-    this.renderer.shadowMap.enabled = this.quality !== 'low';
-    container.replaceChildren(this.renderer.domElement);
-    this.resize();
-    this.resizeObserver = new ResizeObserver(() => this.resize());
-    this.resizeObserver.observe(container);
-    this.createProxySculpture();
-    this.renderLoop();
+    this.progress = 0;
+    this.assetProgress.fill(0);
+    try {
+      this.container = container;
+      this.configureScene();
+      const renderer = this.dependencies.createRenderer?.({ alpha: false, antialias: this.quality !== 'low' })
+        ?? new THREE.WebGLRenderer({ alpha: false, antialias: this.quality !== 'low' });
+      this.renderer = renderer;
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.setPixelRatio(Math.min(devicePixelRatio, this.quality === 'low' ? 1 : this.quality === 'high' ? 2 : 1.5));
+      renderer.shadowMap.enabled = this.quality !== 'low';
+      container.replaceChildren(renderer.domElement);
+      this.resize();
+      this.resizeObserver = this.dependencies.createResizeObserver?.(() => this.resize())
+        ?? new ResizeObserver(() => this.resize());
+      this.resizeObserver.observe(container);
+      this.createProxySculpture();
+      this.renderLoop();
 
-    const [lion, tools] = await Promise.all([
-      this.loadModel('/models/quyang-lion.glb', 0),
-      this.loadModel('/models/carving-tools.glb', 1),
-    ]);
-    this.prepareLion(lion.scene);
-    tools.scene.name = 'carving_tools';
-    tools.scene.visible = false;
-    this.scene.add(tools.scene);
-    this.reportProgress(1);
+      const [lion, tools] = await Promise.all([
+        this.loadModel('/models/quyang-lion.glb', 0),
+        this.loadModel('/models/carving-tools.glb', 1),
+      ]);
+      this.prepareLion(lion.scene);
+      tools.scene.name = 'carving_tools';
+      tools.scene.visible = false;
+      this.scene.add(tools.scene);
+      this.reportProgress(1);
+    } catch (error) {
+      this.stopRuntime();
+      throw error;
+    }
   }
 
   setPaused(paused: boolean): void {
@@ -205,9 +243,13 @@ export class SceneManager {
   }
 
   private async loadModel(url: string, index: number): Promise<GLTF> {
-    return loadAssetWithRetry(url, () => this.loader.loadAsync(url, (event) => {
-      if (event.total > 0) this.reportProgress((index + event.loaded / event.total) / 2);
-    }));
+    return loadAssetWithRetry(url, () => {
+      const report = (fraction: number) => this.reportAssetProgress(index, fraction);
+      if (this.dependencies.loadModel) return this.dependencies.loadModel(url, report);
+      return this.loader.loadAsync(url, (event) => {
+        if (event.total > 0) report(event.loaded / event.total);
+      });
+    });
   }
 
   private prepareLion(root: THREE.Group): void {
@@ -237,6 +279,26 @@ export class SceneManager {
     this.onLoadProgress?.(this.progress);
   }
 
+  private reportAssetProgress(index: number, fraction: number): void {
+    this.assetProgress[index] = Math.max(
+      this.assetProgress[index],
+      THREE.MathUtils.clamp(fraction, 0, 1),
+    );
+    const average = this.assetProgress.reduce((sum, value) => sum + value, 0) / ASSET_COUNT;
+    this.reportProgress(average * LOADING_PROGRESS_CEILING);
+  }
+
+  private stopRuntime(): void {
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = undefined;
+    if (this.animationFrame) {
+      (this.dependencies.cancelFrame ?? cancelAnimationFrame)(this.animationFrame);
+      this.animationFrame = 0;
+    }
+    this.renderer?.dispose?.();
+    this.renderer = undefined;
+  }
+
   private resize(): void {
     if (!this.renderer || !this.container) return;
     const width = Math.max(1, this.container.clientWidth);
@@ -252,6 +314,6 @@ export class SceneManager {
       return;
     }
     this.renderer.render(this.scene, this.camera);
-    this.animationFrame = requestAnimationFrame(this.renderLoop);
+    this.animationFrame = (this.dependencies.requestFrame ?? requestAnimationFrame)(this.renderLoop);
   };
 }

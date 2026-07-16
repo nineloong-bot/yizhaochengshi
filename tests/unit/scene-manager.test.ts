@@ -1,6 +1,42 @@
 import { describe, expect, it, vi } from 'vitest';
+import * as THREE from 'three';
+import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 
-import { AssetLoadError, loadAssetWithRetry } from '../../src/scene/scene-manager';
+import {
+  AssetLoadError,
+  SceneManager,
+  loadAssetWithRetry,
+  type SceneManagerDependencies,
+} from '../../src/scene/scene-manager';
+
+function createSceneHarness(loadModel: SceneManagerDependencies['loadModel']) {
+  const renderer = {
+    domElement: document.createElement('canvas'),
+    outputColorSpace: THREE.LinearSRGBColorSpace,
+    setPixelRatio: vi.fn(),
+    shadowMap: { enabled: false },
+    setSize: vi.fn(),
+    render: vi.fn(),
+  };
+  const observer = { observe: vi.fn(), disconnect: vi.fn() };
+  const requestFrame = vi.fn(() => 42);
+  const cancelFrame = vi.fn();
+  const dependencies: SceneManagerDependencies = {
+    createRenderer: () => renderer,
+    createResizeObserver: () => observer,
+    requestFrame,
+    cancelFrame,
+    loadModel,
+  };
+  const container = document.createElement('div');
+  Object.defineProperties(container, {
+    clientWidth: { value: 390 },
+    clientHeight: { value: 844 },
+  });
+  return { cancelFrame, container, dependencies, observer };
+}
+
+const emptyGltf = (): GLTF => ({ scene: new THREE.Group() }) as GLTF;
 
 describe('scene asset loading', () => {
   it('automatically retries once before succeeding', async () => {
@@ -24,5 +60,45 @@ describe('scene asset loading', () => {
         cause,
       }),
     );
+  });
+
+  it('aggregates out-of-order per-asset progress and reserves 100% for completion', async () => {
+    const pending = new Map<string, {
+      progress: (fraction: number) => void;
+      resolve: (gltf: GLTF) => void;
+    }>();
+    const loadModel: NonNullable<SceneManagerDependencies['loadModel']> = vi.fn((url, progress) => (
+      new Promise<GLTF>((resolve) => pending.set(url, { progress, resolve }))
+    ));
+    const { container, dependencies } = createSceneHarness(loadModel);
+    const values: number[] = [];
+    const manager = new SceneManager('medium', (value) => values.push(value), dependencies);
+
+    const mounted = manager.mount(container);
+    pending.get('/models/carving-tools.glb')?.progress(1);
+    expect(values.at(-1)).toBeCloseTo(0.495);
+    expect(values).not.toContain(1);
+    pending.get('/models/carving-tools.glb')?.resolve(emptyGltf());
+
+    pending.get('/models/quyang-lion.glb')?.progress(0.5);
+    expect(values.at(-1)).toBeCloseTo(0.7425);
+    pending.get('/models/quyang-lion.glb')?.progress(1);
+    expect(values.at(-1)).toBe(0.99);
+    expect(values).not.toContain(1);
+    pending.get('/models/quyang-lion.glb')?.resolve(emptyGltf());
+
+    await mounted;
+    expect(values.at(-1)).toBe(1);
+  });
+
+  it('stops the frame loop and resize observer when mounting fails', async () => {
+    const loadModel = vi.fn().mockRejectedValue(new Error('offline'));
+    const { cancelFrame, container, dependencies, observer } = createSceneHarness(loadModel);
+    const manager = new SceneManager('medium', undefined, dependencies);
+
+    await expect(manager.mount(container)).rejects.toBeInstanceOf(AssetLoadError);
+
+    expect(observer.disconnect).toHaveBeenCalledOnce();
+    expect(cancelFrame).toHaveBeenCalledWith(42);
   });
 });
