@@ -3,4 +3,12 @@ dist/
 .superpowers/
 playwright-report/
 test-results/
+.playwright-cli/
+output/
+.DS_Store
 
+# Large licensed source art stays local; only optimized web assets are tracked.
+/art/source/
+/art/*.blend1
+/石狮.glb
+/石狮.zip
