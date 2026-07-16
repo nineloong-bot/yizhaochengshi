@@ -1,0 +1,70 @@
+:root {
+  color: #f5efe5;
+  background: #151311;
+  font-family: system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  width: 100%;
+  min-height: 100%;
+  margin: 0;
+}
+
+body {
+  min-height: 100dvh;
+}
+
+button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0.75rem 1.25rem;
+  border: 1px solid #d7b57a;
+  border-radius: 999px;
+  color: inherit;
+  background: #443526;
+  font: inherit;
+}
+
+#app {
+  position: relative;
+  display: grid;
+  width: 100%;
+  height: 100dvh;
+  padding: max(1rem, env(safe-area-inset-top))
+    max(1rem, env(safe-area-inset-right))
+    max(1rem, env(safe-area-inset-bottom))
+    max(1rem, env(safe-area-inset-left));
+  overflow: hidden;
+}
+
+#scene,
+#hud,
+#controls {
+  grid-area: 1 / 1;
+}
+
+#controls {
+  place-self: end center;
+}
+
+#fallback-status {
+  display: none;
+}
+
+@media (orientation: landscape) {
+  #app > :not(#fallback-status) {
+    display: none;
+  }
+
+  #fallback-status {
+    display: grid;
+    place-items: center;
+    min-height: 100%;
+    text-align: center;
+  }
+}
