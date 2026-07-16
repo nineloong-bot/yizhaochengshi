@@ -14,24 +14,26 @@ const phases = new Set([
   'result',
 ]);
 
-export function saveProgress(value: GameSnapshot, storage: StorageLike = localStorage): void {
+export function saveProgress(value: GameSnapshot, storage?: StorageLike): void {
   try {
-    storage.setItem(KEY, JSON.stringify(value));
+    (storage ?? localStorage).setItem(KEY, JSON.stringify(value));
   } catch {
     // The game remains playable when browser storage is unavailable.
   }
 }
 
-export function loadProgress(storage: StorageLike = localStorage): GameSnapshot | null {
+export function loadProgress(storage?: StorageLike): GameSnapshot | null {
   try {
-    const raw = storage.getItem(KEY);
+    const raw = (storage ?? localStorage).getItem(KEY);
     if (!raw) return null;
 
     const value = JSON.parse(raw) as GameSnapshot;
     if (
       !phases.has(value.phase)
-      || typeof value.phaseProgress !== 'number'
-      || typeof value.score !== 'number'
+      || !Number.isFinite(value.phaseProgress)
+      || value.phaseProgress < 0
+      || value.phaseProgress > 1
+      || !Number.isFinite(value.score)
     ) {
       return null;
     }
@@ -42,9 +44,9 @@ export function loadProgress(storage: StorageLike = localStorage): GameSnapshot 
   }
 }
 
-export function clearProgress(storage: StorageLike = localStorage): void {
+export function clearProgress(storage?: StorageLike): void {
   try {
-    storage.removeItem(KEY);
+    (storage ?? localStorage).removeItem(KEY);
   } catch {
     // Clearing progress is best-effort when browser storage is unavailable.
   }

@@ -63,4 +63,56 @@ describe('persistence', () => {
     expect(loadProgress(adapter)).toBeNull();
     expect(() => clearProgress(adapter)).not.toThrow();
   });
+
+  it('continues safely when the global localStorage API is unavailable', () => {
+    const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Reflect.deleteProperty(globalThis, 'localStorage');
+
+    try {
+      const snapshot = { phase: 'roughing' as const, phaseProgress: 0.2, score: 10, paused: false };
+      expect(() => saveProgress(snapshot)).not.toThrow();
+      expect(loadProgress()).toBeNull();
+      expect(() => clearProgress()).not.toThrow();
+    } finally {
+      if (originalDescriptor) {
+        Object.defineProperty(globalThis, 'localStorage', originalDescriptor);
+      }
+    }
+  });
+
+  it('continues safely when reading the global localStorage API throws', () => {
+    const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      get: () => { throw new Error('localStorage blocked'); },
+    });
+
+    try {
+      const snapshot = { phase: 'roughing' as const, phaseProgress: 0.2, score: 10, paused: false };
+      expect(() => saveProgress(snapshot)).not.toThrow();
+      expect(loadProgress()).toBeNull();
+      expect(() => clearProgress()).not.toThrow();
+    } finally {
+      if (originalDescriptor) {
+        Object.defineProperty(globalThis, 'localStorage', originalDescriptor);
+      } else {
+        Reflect.deleteProperty(globalThis, 'localStorage');
+      }
+    }
+  });
+
+  it('rejects non-finite and out-of-range numeric state', () => {
+    const { values, adapter } = createStorage();
+    const invalidSnapshots = [
+      '{"phase":"shaping","phaseProgress":1e400,"score":25}',
+      '{"phase":"shaping","phaseProgress":-0.1,"score":25}',
+      '{"phase":"shaping","phaseProgress":1.1,"score":25}',
+      '{"phase":"shaping","phaseProgress":0.4,"score":1e400}',
+    ];
+
+    for (const raw of invalidSnapshots) {
+      values.set(KEY, raw);
+      expect(loadProgress(adapter)).toBeNull();
+    }
+  });
 });
