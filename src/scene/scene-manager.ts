@@ -44,14 +44,14 @@ export interface SceneManagerDependencies {
 const ASSET_COUNT = 2;
 const LOADING_PROGRESS_CEILING = 0.99;
 
-export function projectSilhouetteCoverage(u: number, v: number): THREE.Vector2 {
+export function projectSilhouetteCoverage(u: number, v: number, target = new THREE.Vector2()): THREE.Vector2 {
   const x = THREE.MathUtils.clamp(u, 0, 1) * 2 - 1;
   const y = THREE.MathUtils.clamp(v, 0, 1) * 2 - 1;
   const radius = Math.min(1, Math.hypot(x, y));
   const largest = Math.max(Math.abs(x), Math.abs(y));
-  if (largest === 0) return new THREE.Vector2(0.5, 0.5);
+  if (largest === 0) return target.set(0.5, 0.5);
   const expansion = radius / largest;
-  return new THREE.Vector2(
+  return target.set(
     THREE.MathUtils.clamp((x * expansion + 1) / 2, 0, 1),
     THREE.MathUtils.clamp((y * expansion + 1) / 2, 0, 1),
   );
@@ -87,6 +87,11 @@ export async function loadAssetWithRetry<T>(
 class ThreeSculptureAdapter implements SculptureAdapter {
   private readonly roughColor = new THREE.Color(0xb4aa97);
   private readonly polishedColor = new THREE.Color(0xf0eadc);
+  private readonly clipping = new WeakMap<THREE.MeshStandardMaterial, {
+    plane: THREE.Plane;
+    clipped: THREE.Plane[];
+    unclipped: THREE.Plane[];
+  }>();
 
   constructor(private readonly root: THREE.Group) {}
 
@@ -114,11 +119,21 @@ class ThreeSculptureAdapter implements SculptureAdapter {
       const materials = Array.isArray(object.material) ? object.material : [object.material];
       materials.forEach((material) => {
         if (!(material instanceof THREE.MeshStandardMaterial)) return;
-        material.clippingPlanes = reveal >= 1 ? [] : [new THREE.Plane(new THREE.Vector3(0, -1, 0), cutoff)];
+        let clipping = this.clipping.get(material);
+        if (!clipping) {
+          const plane = new THREE.Plane(new THREE.Vector3(0, -1, 0), cutoff);
+          clipping = { plane, clipped: [plane], unclipped: [] };
+          this.clipping.set(material, clipping);
+        }
+        clipping.plane.constant = cutoff;
+        const clippingPlanes = reveal >= 1 ? clipping.unclipped : clipping.clipped;
+        if (material.clippingPlanes !== clippingPlanes) {
+          material.clippingPlanes = clippingPlanes;
+          material.needsUpdate = true;
+        }
         material.color.copy(this.roughColor).lerp(this.polishedColor, polish);
         material.roughness = THREE.MathUtils.lerp(0.94, 0.3, polish);
         material.emissive.setRGB(0.08 * finish, 0.06 * finish, 0.025 * finish);
-        material.needsUpdate = true;
       });
     });
   }
@@ -149,6 +164,23 @@ export class SceneManager {
   private toolRoot?: THREE.Group;
   private toolPhase: GamePhase = 'intro';
   private angleIndex = -1;
+  private readonly raycastNdc = new THREE.Vector2();
+  private readonly coverageUv = new THREE.Vector2();
+  private readonly projectionBox = new THREE.Box3();
+  private readonly projectionPoint = new THREE.Vector3();
+  private readonly projectionBounds = new Map<LionRegion, {
+    revision: number;
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+    viewportLeft: number;
+    viewportTop: number;
+    viewportWidth: number;
+    viewportHeight: number;
+  }>();
+  private projectionRevision = 0;
+  private projectionBuilds = 0;
 
   constructor(
     private quality: QualityTier = 'medium',
@@ -171,6 +203,10 @@ export class SceneManager {
 
   get qualityTier(): QualityTier {
     return this.quality;
+  }
+
+  get coverageProjectionBuildCount(): number {
+    return this.projectionBuilds;
   }
 
   async mount(container: HTMLElement): Promise<void> {
@@ -238,6 +274,7 @@ export class SceneManager {
     this.camera.position.x = THREE.MathUtils.lerp(this.camera.position.x, target.x, 0.65);
     this.camera.position.y = THREE.MathUtils.lerp(this.camera.position.y, target.y, 0.65);
     this.camera.lookAt(target);
+    this.invalidateCoverageProjection();
   }
 
   cycleAngle(): number {
@@ -245,6 +282,7 @@ export class SceneManager {
     this.angleIndex = (this.angleIndex + 1) % usefulAngles.length;
     const yaw = usefulAngles[this.angleIndex];
     this.sculptureRoot.rotation.y = yaw;
+    this.invalidateCoverageProjection();
     return yaw;
   }
 
@@ -281,6 +319,7 @@ export class SceneManager {
     this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x + panX * 0.005, -1.2, 1.2);
     this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y - panY * 0.005, 0.6, 2.8);
     this.camera.lookAt(0, 1.35, 0);
+    this.invalidateCoverageProjection();
   }
 
   raycast(x: number, y: number, activeRegion: LionRegion): THREE.Intersection | undefined {
@@ -289,44 +328,79 @@ export class SceneManager {
     if (!region) return undefined;
     const bounds = this.container.getBoundingClientRect();
     if (bounds.width <= 0 || bounds.height <= 0) return undefined;
-    this.raycaster.setFromCamera(new THREE.Vector2(
+    this.sculptureRoot.updateMatrixWorld(true);
+    this.camera.updateMatrixWorld(true);
+    this.raycaster.setFromCamera(this.raycastNdc.set(
       ((x - bounds.left) / bounds.width) * 2 - 1,
       -((y - bounds.top) / bounds.height) * 2 + 1,
     ), this.camera);
     const hit = this.raycaster.intersectObject(region, true)[0];
     if (!hit) return undefined;
-    hit.uv = this.projectedCoverageUv(region, x, y, bounds);
+    hit.uv = this.projectedCoverageUv(activeRegion, region, x, y, bounds);
     return hit;
   }
 
   private projectedCoverageUv(
+    activeRegion: LionRegion,
     region: THREE.Object3D,
     x: number,
     y: number,
     viewport: DOMRect,
   ): THREE.Vector2 {
-    this.sculptureRoot.updateMatrixWorld(true);
-    this.camera.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(region);
-    const min = new THREE.Vector2(Infinity, Infinity);
-    const max = new THREE.Vector2(-Infinity, -Infinity);
-    for (const worldX of [box.min.x, box.max.x]) {
-      for (const worldY of [box.min.y, box.max.y]) {
-        for (const worldZ of [box.min.z, box.max.z]) {
-          const projected = new THREE.Vector3(worldX, worldY, worldZ).project(this.camera);
-          const screenX = viewport.left + ((projected.x + 1) / 2) * viewport.width;
-          const screenY = viewport.top + ((1 - projected.y) / 2) * viewport.height;
-          min.x = Math.min(min.x, screenX);
-          min.y = Math.min(min.y, screenY);
-          max.x = Math.max(max.x, screenX);
-          max.y = Math.max(max.y, screenY);
+    let cached = this.projectionBounds.get(activeRegion);
+    if (!cached
+      || cached.revision !== this.projectionRevision
+      || cached.viewportLeft !== viewport.left
+      || cached.viewportTop !== viewport.top
+      || cached.viewportWidth !== viewport.width
+      || cached.viewportHeight !== viewport.height) {
+      this.sculptureRoot.updateMatrixWorld(true);
+      this.camera.updateMatrixWorld(true);
+      const box = this.projectionBox.setFromObject(region);
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (let xIndex = 0; xIndex < 2; xIndex += 1) {
+        for (let yIndex = 0; yIndex < 2; yIndex += 1) {
+          for (let zIndex = 0; zIndex < 2; zIndex += 1) {
+            const projected = this.projectionPoint.set(
+              xIndex === 0 ? box.min.x : box.max.x,
+              yIndex === 0 ? box.min.y : box.max.y,
+              zIndex === 0 ? box.min.z : box.max.z,
+            ).project(this.camera);
+            const screenX = viewport.left + ((projected.x + 1) / 2) * viewport.width;
+            const screenY = viewport.top + ((1 - projected.y) / 2) * viewport.height;
+            minX = Math.min(minX, screenX);
+            minY = Math.min(minY, screenY);
+            maxX = Math.max(maxX, screenX);
+            maxY = Math.max(maxY, screenY);
+          }
         }
       }
+      cached = {
+        revision: this.projectionRevision,
+        left: minX,
+        top: minY,
+        width: Math.max(1, maxX - minX),
+        height: Math.max(1, maxY - minY),
+        viewportLeft: viewport.left,
+        viewportTop: viewport.top,
+        viewportWidth: viewport.width,
+        viewportHeight: viewport.height,
+      };
+      this.projectionBounds.set(activeRegion, cached);
+      this.projectionBuilds += 1;
     }
     return projectSilhouetteCoverage(
-      THREE.MathUtils.clamp((x - min.x) / Math.max(1, max.x - min.x), 0, 1),
-      THREE.MathUtils.clamp((y - min.y) / Math.max(1, max.y - min.y), 0, 1),
+      THREE.MathUtils.clamp((x - cached.left) / cached.width, 0, 1),
+      THREE.MathUtils.clamp((y - cached.top) / cached.height, 0, 1),
+      this.coverageUv,
     );
+  }
+
+  private invalidateCoverageProjection(): void {
+    this.projectionRevision += 1;
   }
 
   private configureScene(): void {
@@ -417,6 +491,7 @@ export class SceneManager {
       }
     });
     this.sculptureRoot.add(normalized);
+    this.invalidateCoverageProjection();
     this.sculpture.setPhase('intro', 0);
   }
 
@@ -486,6 +561,7 @@ export class SceneManager {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height, false);
+    this.invalidateCoverageProjection();
   }
 
   private renderLoop = (): void => {

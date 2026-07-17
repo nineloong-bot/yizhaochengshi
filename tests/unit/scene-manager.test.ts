@@ -35,6 +35,10 @@ function createSceneHarness(loadModel: SceneManagerDependencies['loadModel']) {
     clientWidth: { value: 390 },
     clientHeight: { value: 844 },
   });
+  container.getBoundingClientRect = () => ({
+    x: 0, y: 0, top: 0, left: 0, right: 390, bottom: 844,
+    width: 390, height: 844, toJSON: () => ({}),
+  });
   return { cancelFrame, container, dependencies, observer, renderer };
 }
 
@@ -161,6 +165,55 @@ describe('loaded visual integration', () => {
     manager.sculpture.setPhase('polishing', 0.5);
     expect(lionMesh?.material.roughness).toBeLessThan(0.72);
     expect(renderer.localClippingEnabled).toBe(true);
+  });
+
+  it('keeps clipping plane identity and material version stable during ordinary reveal progress', async () => {
+    let lionMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | undefined;
+    const loadModel = vi.fn(async (url: string) => {
+      const root = new THREE.Group();
+      if (url.includes('quyang-lion')) {
+        lionMesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+        root.add(lionMesh);
+      }
+      return { scene: root } as GLTF;
+    });
+    const { container, dependencies } = createSceneHarness(loadModel);
+    const manager = new SceneManager('medium', undefined, dependencies);
+    await manager.mount(container);
+
+    manager.sculpture.setPhase('detailing', 0.2);
+    const material = lionMesh!.material;
+    const clippingArray = material.clippingPlanes;
+    const plane = clippingArray?.[0];
+    const version = material.version;
+    manager.sculpture.setPhase('detailing', 0.3);
+
+    expect(material.clippingPlanes).toBe(clippingArray);
+    expect(material.clippingPlanes?.[0]).toBe(plane);
+    expect(material.version).toBe(version);
+    expect(plane?.constant).not.toBe(0);
+  });
+
+  it('caches projected region bounds until a camera gesture invalidates them', async () => {
+    const loadModel = vi.fn().mockResolvedValue(emptyGltf());
+    const { container, dependencies } = createSceneHarness(loadModel);
+    const manager = new SceneManager('medium', undefined, dependencies);
+    await manager.mount(container);
+
+    let hit: { x: number; y: number } | undefined;
+    for (let y = 0; y < 844 && !hit; y += 20) {
+      for (let x = 0; x < 390 && !hit; x += 20) {
+        if (manager.raycast(x, y, 'lion_head')) hit = { x, y };
+      }
+    }
+    expect(hit).toBeDefined();
+    const afterFirst = manager.coverageProjectionBuildCount;
+    manager.raycast(hit!.x, hit!.y, 'lion_head');
+    expect(manager.coverageProjectionBuildCount).toBe(afterFirst);
+
+    manager.applyCameraGesture({ deltaX: 1 });
+    manager.raycast(hit!.x, hit!.y, 'lion_head');
+    expect(manager.coverageProjectionBuildCount).toBe(afterFirst + 1);
   });
 
   it('switches loaded tools, moves them to hits, and recoils the actual tool visual', async () => {

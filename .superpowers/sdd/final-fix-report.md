@@ -41,3 +41,23 @@ The game snapshot only drove semantic proxy meshes. The licensed lion scan, load
 
 - Vite still reports the existing non-fatal >500 kB uncompressed JavaScript chunk warning; gzip output is about 175 kB and total dist remains well within budget.
 - Cultural practitioner/teacher review, priority-device checks (WeChat, iPhone Safari, Chinese Android vendor browsers), and fresh 5–10 visitor usability validation remain external pending QA gates. This change does not mark them complete or alter their records.
+
+## Mobile hot-path re-review follow-up
+
+RED evidence:
+
+- Focused `app` and `scene-manager` suites produced four expected failures: two raycasts for one carve move, unstable clipping array/plane identity, absent projection caching, and a finishing label of “羊毛刷” while the scene displayed the polishing stone.
+- The material regression also demonstrated a new clipping `Plane`/array and material version increment on each ordinary progress update.
+
+Implemented and GREEN:
+
+- Each licensed-lion material now owns one cached clipping `Plane`, one stable clipped array, and one stable unclipped array. Progress mutates the plane constant and material values in place; `needsUpdate` is set only when switching clipped/unclipped configuration.
+- `App` performs one raycast for each carve sample and passes that exact hit to `CarvingController`, tool placement, particles, and audio. A computed miss is also passed through without a fallback second raycast.
+- Projected region bounds are cached by region, camera/sculpture revision, and viewport geometry. Reusable `Box3`, `Vector2`, and `Vector3` scratch objects remove per-sample projection allocations. Angle, focus, zoom/rotate/pan, resize, and loaded-sculpture changes invalidate the cache.
+- The finishing HUD now labels the displayed tool “磨石·打亮”.
+- Focused scene/app/coverage tests: 39 passed.
+- Fresh full verification after this follow-up: 87/87 unit tests passed; TypeScript/Vite build passed; dist is 1,381,478 bytes under the 15 MiB limit; Playwright passed 4/4 including real pointer coverage.
+
+Deferred Minor:
+
+- The optional score continuity bonus remains deferred. Fractional score continuity is already preserved; adding a new bonus rule would change scoring design and require broader balancing outside this performance-focused re-review.

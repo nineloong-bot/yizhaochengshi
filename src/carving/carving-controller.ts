@@ -4,8 +4,13 @@ import type { LionRegion } from '../scene/sculpture-system';
 import { CoverageTracker } from './coverage';
 
 interface CarvingScene {
-  raycast(x: number, y: number, activeRegion: LionRegion): { uv?: { x: number; y: number } } | undefined;
+  raycast(x: number, y: number, activeRegion: LionRegion): CarvingHit | undefined;
   applyCameraGesture(gesture: CameraGesture): void;
+}
+
+export interface CarvingHit {
+  uv?: { x: number; y: number };
+  point?: { x: number; y: number; z: number };
 }
 
 interface CarvingCallbacks {
@@ -28,14 +33,14 @@ export class CarvingController {
     if (initialProgress > 0) this.coverage.seed(initialProgress);
   }
 
-  handle(event: GestureEvent): void {
+  handle(event: GestureEvent, precomputedHit?: CarvingHit | null): void {
     switch (event.type) {
       case 'carve-start':
         this.activePointer = event.id;
-        this.sample(event.x, event.y);
+        this.sample(event.x, event.y, precomputedHit);
         break;
       case 'carve-move':
-        if (event.id === this.activePointer) this.sample(event.x, event.y);
+        if (event.id === this.activePointer) this.sample(event.x, event.y, precomputedHit);
         break;
       case 'carve-end':
         if (event.id === this.activePointer) this.activePointer = undefined;
@@ -57,8 +62,10 @@ export class CarvingController {
     }
   }
 
-  private sample(x: number, y: number): void {
-    const hit = this.scene.raycast(x, y, this.activeRegion);
+  private sample(x: number, y: number, precomputedHit?: CarvingHit | null): void {
+    const hit = precomputedHit === undefined
+      ? this.scene.raycast(x, y, this.activeRegion)
+      : precomputedHit ?? undefined;
     if (!hit?.uv) return;
     const progress = this.coverage.addSample(hit.uv.x, hit.uv.y, this.brushRadius);
     this.callbacks.onProgress?.(progress);

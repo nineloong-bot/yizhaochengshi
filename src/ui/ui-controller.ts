@@ -18,7 +18,7 @@ type UIState = GameSnapshot & { elapsedSeconds?: number };
 
 const TOOLS: Partial<Record<GamePhase, string>> = {
   tutorial: '锤子·粗錾', roughing: '锤子·粗錾', shaping: '锤子·平錾',
-  detailing: '锤子·细錾', polishing: '磨石', finishing: '羊毛刷',
+  detailing: '锤子·细錾', polishing: '磨石', finishing: '磨石·打亮',
 };
 
 const PHASE_INDEX: Partial<Record<GamePhase, number>> = {

@@ -141,9 +141,11 @@ export class App {
       if (region) this.dependencies.scene.focusRegion?.(region);
       return;
     }
+    let carvingHit: ReturnType<AppScene['raycast']> | null | undefined;
     if (event.type === 'carve-start' || event.type === 'carve-move') {
       const region = PHASE_REGIONS[this.snapshot.phase];
-      const point = region ? this.dependencies.scene.raycast(event.x, event.y, region)?.point : undefined;
+      carvingHit = region ? this.dependencies.scene.raycast(event.x, event.y, region) ?? null : null;
+      const point = carvingHit?.point;
       if (point) {
         this.dependencies.scene.positionTool?.(point);
         this.dependencies.scene.effects?.impact(point);
@@ -152,7 +154,7 @@ export class App {
         else this.dependencies.audio?.hit?.();
       }
     }
-    this.controller?.handle(event);
+    this.controller?.handle(event, carvingHit);
   }
 
   pause(): void {

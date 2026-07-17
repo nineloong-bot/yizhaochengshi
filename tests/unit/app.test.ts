@@ -177,6 +177,25 @@ describe('App orchestration', () => {
     expect(deps.scene.positionTool).toHaveBeenCalledWith({ x: 1, y: 2, z: 3 });
     expect(deps.scene.setToolPhase).toHaveBeenCalledWith('tutorial');
   });
+
+  it('reuses one raycast hit for coverage, tool placement and effects per carve move', () => {
+    const deps = createDeps();
+    const app = new App(deps);
+    app.start();
+    app.handleGesture({ type: 'carve-start', id: 1, x: 100, y: 120 });
+    deps.scene.raycast.mockClear();
+    deps.scene.positionTool.mockClear();
+    deps.scene.effects.impact.mockClear();
+    deps.scene.raycast.mockReturnValue({ uv: { x: 0.1, y: 0.1 }, point: { x: 1, y: 2, z: 3 } });
+    const before = app.state.phaseProgress;
+
+    app.handleGesture({ type: 'carve-move', id: 1, x: 110, y: 125 });
+
+    expect(deps.scene.raycast).toHaveBeenCalledOnce();
+    expect(deps.scene.positionTool).toHaveBeenCalledWith({ x: 1, y: 2, z: 3 });
+    expect(deps.scene.effects.impact).toHaveBeenCalledWith({ x: 1, y: 2, z: 3 });
+    expect(app.state.phaseProgress).toBeGreaterThan(before);
+  });
 });
 
 describe('UIController', () => {
@@ -222,6 +241,13 @@ describe('UIController', () => {
     const ui = new UIController(document.querySelector('#interface')!, {});
     ui.render({ phase: 'result', phaseProgress: 0, score: 12.6, paused: false });
     expect(document.querySelector('.result-card')?.textContent).toContain('13');
+  });
+
+  it('labels the finishing tool as the polishing stone shown in the scene', () => {
+    const ui = new UIController(document.querySelector('#interface')!, {});
+    ui.render({ phase: 'finishing', phaseProgress: 0, score: 80, paused: false });
+    expect(document.querySelector('.tool-readout strong')?.textContent).toContain('磨石');
+    expect(document.querySelector('.tool-readout strong')?.textContent).not.toContain('羊毛刷');
   });
 
   it('renders restored sound and vibration preferences in the HUD', () => {
