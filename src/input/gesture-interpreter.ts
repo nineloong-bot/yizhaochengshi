@@ -19,7 +19,7 @@ export type GestureEvent =
 const IDLE: GestureEvent = { type: 'idle' };
 const DOUBLE_TAP_MS = 300;
 const DOUBLE_TAP_DISTANCE = 24;
-const PINCH_EPSILON = 0.01;
+const PINCH_DISTANCE_THRESHOLD = 4;
 
 type GestureMode = 'idle' | 'carve' | 'rotate' | 'camera' | 'suppressed';
 
@@ -54,6 +54,7 @@ export class GestureInterpreter {
   private readonly pointers = new Map<number, TrackedPointer>();
   private mode: GestureMode = 'idle';
   private previousCamera?: CameraSnapshot;
+  private readonly pendingCameraPointers = new Set<number>();
   private lastTap?: TapRecord;
 
   down(id: number, x: number, y: number, hitsSculpture: boolean, time = performance.now()): GestureEvent {
@@ -80,25 +81,35 @@ export class GestureInterpreter {
     if (this.pointers.size === 2) {
       this.mode = 'camera';
       this.previousCamera = cameraSnapshot([...this.pointers.values()]);
+      this.pendingCameraPointers.clear();
       return { type: 'camera-start' };
     }
     return IDLE;
   }
 
   move(pointers: readonly PointerSample[]): GestureEvent {
+    const repeatedCameraPointer = pointers.some(({ id }) => this.pendingCameraPointers.has(id));
     pointers.forEach((pointer) => {
       const tracked = this.pointers.get(pointer.id);
       if (tracked) Object.assign(tracked, pointer);
     });
 
     if (this.mode === 'camera' && this.pointers.size >= 2) {
-      const current = cameraSnapshot([...this.pointers.values()].slice(0, 2));
+      const cameraPointers = [...this.pointers.values()].slice(0, 2);
+      const cameraIds = new Set(cameraPointers.map(({ id }) => id));
+      pointers.forEach(({ id }) => {
+        if (cameraIds.has(id)) this.pendingCameraPointers.add(id);
+      });
+      if (this.pendingCameraPointers.size < 2 && !repeatedCameraPointer) return IDLE;
+
+      const current = cameraSnapshot(cameraPointers);
       const previous = this.previousCamera ?? current;
       const scale = previous.distance > 0 ? current.distance / previous.distance : 1;
       const deltaX = current.centerX - previous.centerX;
       const deltaY = current.centerY - previous.centerY;
       this.previousCamera = current;
-      if (Math.abs(scale - 1) > PINCH_EPSILON) {
+      this.pendingCameraPointers.clear();
+      if (Math.abs(current.distance - previous.distance) >= PINCH_DISTANCE_THRESHOLD) {
         return {
           type: 'pinch',
           scale,
@@ -127,16 +138,22 @@ export class GestureInterpreter {
   }
 
   up(id: number, time = performance.now()): GestureEvent {
+    return this.finishPointer(id, time, true);
+  }
+
+  private finishPointer(id: number, time: number, recordTap: boolean): GestureEvent {
     const pointer = this.pointers.get(id);
     if (!pointer) return IDLE;
     const wasCarving = this.mode === 'carve' && this.pointers.size === 1;
-    if (this.pointers.size === 1
+    if (recordTap
+      && this.pointers.size === 1
       && (this.mode === 'carve' || this.mode === 'rotate')
       && time - pointer.downAt <= DOUBLE_TAP_MS) {
       this.lastTap = { time, x: pointer.x, y: pointer.y };
     }
     this.pointers.delete(id);
     this.previousCamera = undefined;
+    this.pendingCameraPointers.clear();
     if (this.pointers.size === 0) this.mode = 'idle';
     else if (this.pointers.size < 2) this.mode = 'suppressed';
     if (wasCarving) return { type: 'carve-end', id };
@@ -162,5 +179,13 @@ export class GestureInterpreter {
       (target as Element & { releasePointerCapture(id: number): void }).releasePointerCapture(event.pointerId);
     }
     return result;
+  }
+
+  handlePointerCancel(event: PointerEvent): GestureEvent {
+    return this.finishPointer(event.pointerId, event.timeStamp, false);
+  }
+
+  handleLostPointerCapture(event: PointerEvent): GestureEvent {
+    return this.finishPointer(event.pointerId, event.timeStamp, false);
   }
 }

@@ -24,6 +24,19 @@ describe('CoverageTracker', () => {
     tracker.addSample(0.5, 0.5, 2);
     expect(tracker.progress()).toBe(1);
   });
+
+  it.each([
+    [Number.NaN, 0.5, 0.2],
+    [0.5, Number.POSITIVE_INFINITY, 0.2],
+    [0.5, 0.5, Number.NaN],
+    [0.5, 0.5, Number.POSITIVE_INFINITY],
+  ])('ignores non-finite sample coordinates and radii', (u, v, radius) => {
+    const tracker = new CoverageTracker(4, 4);
+
+    expect(tracker.addSample(u, v, radius)).toBe(0);
+    expect(tracker.progress()).toBe(0);
+    expect(tracker.complete).toBe(false);
+  });
 });
 
 describe('CarvingController', () => {

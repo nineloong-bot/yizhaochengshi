@@ -49,6 +49,58 @@ describe('GestureInterpreter', () => {
     ])).toMatchObject({ type: 'pan', deltaX: 10, deltaY: 15 });
   });
 
+  it('coalesces sequential pointer moves into a two-finger pan', () => {
+    const gestures = new GestureInterpreter();
+
+    gestures.down(1, 100, 100, false);
+    gestures.down(2, 200, 100, false);
+
+    expect(gestures.handlePointerMove({
+      pointerId: 1,
+      clientX: 110,
+      clientY: 115,
+    } as PointerEvent).type).toBe('idle');
+    expect(gestures.handlePointerMove({
+      pointerId: 2,
+      clientX: 210,
+      clientY: 115,
+    } as PointerEvent)).toMatchObject({ type: 'pan', deltaX: 10, deltaY: 15 });
+  });
+
+  it('still recognizes a true pinch from sequential pointer moves', () => {
+    const gestures = new GestureInterpreter();
+
+    gestures.down(1, 100, 100, false);
+    gestures.down(2, 200, 100, false);
+    expect(gestures.move([{ id: 1, x: 90, y: 100 }]).type).toBe('idle');
+    expect(gestures.move([{ id: 2, x: 210, y: 100 }])).toMatchObject({
+      type: 'pinch',
+      scale: 1.2,
+    });
+  });
+
+  it('cleans up a cancelled pointer so a new gesture can start', () => {
+    const gestures = new GestureInterpreter();
+
+    gestures.down(1, 100, 100, true);
+    expect(gestures.handlePointerCancel({
+      pointerId: 1,
+      timeStamp: 1_100,
+    } as PointerEvent).type).toBe('carve-end');
+    expect(gestures.down(2, 10, 10, false).type).toBe('rotate-start');
+  });
+
+  it('cleans up pointers after capture is lost', () => {
+    const gestures = new GestureInterpreter();
+
+    gestures.down(1, 100, 100, false);
+    gestures.down(2, 200, 100, false);
+    gestures.handleLostPointerCapture({ pointerId: 2, timeStamp: 1_100 } as PointerEvent);
+    gestures.handleLostPointerCapture({ pointerId: 1, timeStamp: 1_101 } as PointerEvent);
+
+    expect(gestures.down(3, 20, 20, false).type).toBe('rotate-start');
+  });
+
   it('recognizes a nearby second tap inside the double-tap window', () => {
     const gestures = new GestureInterpreter();
 

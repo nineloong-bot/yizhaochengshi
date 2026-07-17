@@ -17,6 +17,7 @@ export class CoverageTracker {
   }
 
   addSample(u: number, v: number, radius: number): number {
+    if (![u, v, radius].every(Number.isFinite)) return this.progress();
     const sampleU = Math.min(1, Math.max(0, u));
     const sampleV = Math.min(1, Math.max(0, v));
     const stampRadius = Math.max(0, radius);
