@@ -20,6 +20,7 @@ interface AudioContextLike {
   readonly state: string;
   readonly destination: unknown;
   resume(): Promise<void>;
+  suspend?(): Promise<void>;
   decodeAudioData(data: ArrayBuffer): Promise<AudioBuffer | unknown>;
   createBufferSource(): AudioSourceLike;
 }
@@ -100,6 +101,16 @@ export class AudioSystem {
 
   scrape(): void {
     if (!this.muted) this.play('scrape');
+  }
+
+  async setPaused(paused: boolean): Promise<void> {
+    if (!this.context) return;
+    try {
+      if (paused) await this.context.suspend?.();
+      else if (this.context.state === 'suspended') await this.context.resume();
+    } catch {
+      // Mobile browsers may reject lifecycle audio operations; gameplay remains usable.
+    }
   }
 
   setMuted(muted: boolean): void {

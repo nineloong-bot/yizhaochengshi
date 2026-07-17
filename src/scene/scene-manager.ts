@@ -3,6 +3,7 @@ import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
 import { QUALITY_PROFILES } from '../performance/quality-controller';
+import { EffectsSystem } from './effects-system';
 import { LION_REGIONS, ROUGH_GROUPS, SculptureSystem, type LionRegion, type SculptureAdapter } from './sculpture-system';
 
 export type QualityTier = 'low' | 'medium' | 'high';
@@ -95,6 +96,7 @@ class ThreeSculptureAdapter implements SculptureAdapter {
 
 export class SceneManager {
   readonly sculpture: SculptureSystem;
+  readonly effects: EffectsSystem;
 
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(35, 1, 0.1, 100);
@@ -108,6 +110,7 @@ export class SceneManager {
   private animationFrame = 0;
   private paused = false;
   private progress = 0;
+  private previousFrameTime = 0;
 
   constructor(
     private quality: QualityTier = 'medium',
@@ -117,6 +120,7 @@ export class SceneManager {
     this.sculptureRoot.name = 'sculpture_root';
     this.scene.add(this.sculptureRoot);
     this.sculpture = new SculptureSystem(new ThreeSculptureAdapter(this.sculptureRoot));
+    this.effects = new EffectsSystem(this.scene, this.sculptureRoot, undefined, quality);
   }
 
   get loadProgress(): number {
@@ -175,7 +179,15 @@ export class SceneManager {
   setQuality(quality: QualityTier): void {
     if (quality === this.quality) return;
     this.quality = quality;
+    this.effects.setQuality(quality);
     this.applyQualitySettings();
+  }
+
+  destroy(): void {
+    this.setPaused(true);
+    this.stopRuntime();
+    this.container?.replaceChildren();
+    this.container = undefined;
   }
 
   focusRegion(region: LionRegion): void {
@@ -378,6 +390,10 @@ export class SceneManager {
       this.animationFrame = 0;
       return;
     }
+    const now = performance.now();
+    const delta = this.previousFrameTime ? (now - this.previousFrameTime) / 1000 : 0;
+    this.previousFrameTime = now;
+    this.effects.update(delta);
     this.renderer.render(this.scene, this.camera);
     this.animationFrame = (this.dependencies.requestFrame ?? requestAnimationFrame)(this.renderLoop);
   };

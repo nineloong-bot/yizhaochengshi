@@ -20,6 +20,7 @@ function audioHarness(options: { decodeRejects?: boolean; useNavigatorVibration?
     state: 'suspended',
     destination: {},
     resume: vi.fn(async () => { context.state = 'running'; }),
+    suspend: vi.fn(async () => { context.state = 'suspended'; }),
     decodeAudioData: options.decodeRejects
       ? vi.fn().mockRejectedValue(new Error('bad audio'))
       : vi.fn(async (data: ArrayBuffer) => ({ id: String(new Uint8Array(data)[0]) })),
@@ -51,6 +52,18 @@ describe('AudioSystem', () => {
     await audio.unlock();
 
     expect(context.resume).toHaveBeenCalledOnce();
+    expect(fetchAudio).toHaveBeenCalledTimes(4);
+  });
+
+  it('suspends in the background and resumes without reloading samples', async () => {
+    const { audio, context, fetchAudio } = audioHarness();
+    await audio.unlock();
+
+    await audio.setPaused(true);
+    await audio.setPaused(false);
+
+    expect(context.suspend).toHaveBeenCalledOnce();
+    expect(context.resume).toHaveBeenCalledTimes(2);
     expect(fetchAudio).toHaveBeenCalledTimes(4);
   });
 

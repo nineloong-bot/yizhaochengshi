@@ -3,17 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>一凿成石</title>
+    <meta name="theme-color" content="#1b1815" />
+    <meta name="description" content="无需登录，在手机上把一块汉白玉粗坯雕成曲阳小石狮。" />
+    <meta name="color-scheme" content="dark" />
+    <title>一凿成狮｜曲阳石雕数字工坊</title>
   </head>
   <body>
     <main id="app">
-      <div id="scene"></div>
-      <section id="hud">
-        <div id="instruction"></div>
-        <div id="progress"></div>
-      </section>
-      <div id="controls"></div>
-      <div id="fallback-status" role="status">请旋转设备至竖屏模式</div>
+      <div id="scene" aria-label="可触摸旋转和雕刻的三维石狮"></div>
+      <div id="interface"></div>
+      <aside id="orientation-notice" role="status">
+        <span aria-hidden="true">↻</span>
+        <strong>请将手机转回竖屏</strong>
+        <p>雕刻进度已经保留</p>
+      </aside>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>

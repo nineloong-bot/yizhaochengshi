@@ -128,6 +128,7 @@ describe('adaptive scene quality', () => {
     expect(renderer.setPixelRatio).toHaveBeenLastCalledWith(1);
     expect(renderer.shadowMap.enabled).toBe(false);
     expect(manager.qualityTier).toBe('low');
+    expect(manager.effects.qualityTier).toBe('low');
   });
 
   it('applies distinct full, reduced, and basic standard-material detail', async () => {
