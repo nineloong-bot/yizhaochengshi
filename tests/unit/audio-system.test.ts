@@ -1,8 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AudioSystem, MUTE_STORAGE_KEY } from '../../src/audio/audio-system';
 
-function audioHarness(options: { decodeRejects?: boolean } = {}) {
+function audioHarness(options: { decodeRejects?: boolean; useNavigatorVibration?: boolean } = {}) {
   const values = new Map<string, string>();
   const storage = {
     getItem: (key: string) => values.get(key) ?? null,
@@ -36,12 +36,14 @@ function audioHarness(options: { decodeRejects?: boolean } = {}) {
     fetch: fetchAudio,
     now: () => now,
     storage,
-    vibrate,
+    vibrate: options.useNavigatorVibration ? undefined : vibrate,
   });
   return { audio, context, fetchAudio, starts, storage, vibrate, setNow: (value: number) => { now = value; } };
 }
 
 describe('AudioSystem', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   it('unlocks and decodes samples on the first pointer action only', async () => {
     const { audio, context, fetchAudio } = audioHarness();
 
@@ -90,5 +92,26 @@ describe('AudioSystem', () => {
     await expect(audio.unlock()).resolves.toBeUndefined();
     expect(() => audio.hit()).not.toThrow();
     expect(() => audio.scrape()).not.toThrow();
+  });
+
+  it('constructs when private storage rejects preference reads', () => {
+    const storage = {
+      getItem: vi.fn(() => { throw new DOMException('denied', 'SecurityError'); }),
+      setItem: vi.fn(),
+    };
+
+    expect(() => new AudioSystem({ storage })).not.toThrow();
+  });
+
+  it('vibrates for eight milliseconds when navigator vibration is supported and enabled', async () => {
+    const vibrate = vi.fn();
+    vi.stubGlobal('navigator', { vibrate });
+    const { audio } = audioHarness({ useNavigatorVibration: true });
+    await audio.unlock();
+
+    audio.hit();
+
+    expect(vibrate).toHaveBeenCalledOnce();
+    expect(vibrate).toHaveBeenCalledWith(8);
   });
 });

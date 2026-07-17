@@ -129,4 +129,35 @@ describe('adaptive scene quality', () => {
     expect(renderer.shadowMap.enabled).toBe(false);
     expect(manager.qualityTier).toBe('low');
   });
+
+  it('applies distinct full, reduced, and basic standard-material detail', async () => {
+    let lionMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | undefined;
+    const loadModel = vi.fn(async (url: string) => {
+      const root = new THREE.Group();
+      if (url.includes('quyang-lion')) {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+        root.add(mesh);
+        lionMesh = mesh;
+      }
+      return { scene: root } as GLTF;
+    });
+    const { container, dependencies } = createSceneHarness(loadModel);
+    const manager = new SceneManager('high', undefined, dependencies);
+    await manager.mount(container);
+    const material = lionMesh?.material as THREE.MeshStandardMaterial;
+
+    expect(material.flatShading).toBe(false);
+    expect(material.dithering).toBe(true);
+    expect(material.precision).toBeNull();
+
+    manager.setQuality('medium');
+    expect(material.flatShading).toBe(false);
+    expect(material.dithering).toBe(false);
+    expect(material.precision).toBe('mediump');
+
+    manager.setQuality('low');
+    expect(material.flatShading).toBe(true);
+    expect(material.dithering).toBe(false);
+    expect(material.precision).toBe('lowp');
+  });
 });

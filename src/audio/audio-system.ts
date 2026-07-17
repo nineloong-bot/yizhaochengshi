@@ -52,6 +52,17 @@ function availableStorage(): Pick<Storage, 'getItem' | 'setItem'> | undefined {
   }
 }
 
+function readPreference(
+  storage: Pick<Storage, 'getItem'> | undefined,
+  key: string,
+): string | null {
+  try {
+    return storage?.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export class AudioSystem {
   private readonly dependencies: Required<Pick<AudioSystemDependencies, 'now'>> & AudioSystemDependencies;
   private readonly buffers = new Map<SampleName, AudioBuffer | unknown>();
@@ -65,8 +76,8 @@ export class AudioSystem {
   constructor(dependencies: AudioSystemDependencies = {}) {
     const storage = dependencies.storage ?? availableStorage();
     this.dependencies = { ...dependencies, storage, now: dependencies.now ?? (() => performance.now()) };
-    this.muted = storage?.getItem(MUTE_STORAGE_KEY) === 'true';
-    this.vibrationEnabled = storage?.getItem(VIBRATION_STORAGE_KEY) !== 'false';
+    this.muted = readPreference(storage, MUTE_STORAGE_KEY) === 'true';
+    this.vibrationEnabled = readPreference(storage, VIBRATION_STORAGE_KEY) !== 'false';
   }
 
   unlock(): Promise<void> {

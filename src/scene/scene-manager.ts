@@ -346,8 +346,18 @@ export class SceneManager {
       materials.forEach((material) => {
         if (!(material instanceof THREE.MeshStandardMaterial)) return;
         const flatShading = profile.materialDetail === 'basic';
-        if (material.flatShading !== flatShading) {
+        const dithering = profile.materialDetail === 'full';
+        const precision = profile.materialDetail === 'full'
+          ? null
+          : profile.materialDetail === 'reduced' ? 'mediump' : 'lowp';
+        if (
+          material.flatShading !== flatShading
+          || material.dithering !== dithering
+          || material.precision !== precision
+        ) {
           material.flatShading = flatShading;
+          material.dithering = dithering;
+          material.precision = precision;
           material.needsUpdate = true;
         }
       });
