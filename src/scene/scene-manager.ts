@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
+import { QUALITY_PROFILES } from '../performance/quality-controller';
 import { LION_REGIONS, ROUGH_GROUPS, SculptureSystem, type LionRegion, type SculptureAdapter } from './sculpture-system';
 
 export type QualityTier = 'low' | 'medium' | 'high';
@@ -109,7 +110,7 @@ export class SceneManager {
   private progress = 0;
 
   constructor(
-    private readonly quality: QualityTier = 'medium',
+    private quality: QualityTier = 'medium',
     private readonly onLoadProgress?: (progress: number) => void,
     private readonly dependencies: SceneManagerDependencies = {},
   ) {
@@ -126,6 +127,10 @@ export class SceneManager {
     return this.camera.zoom;
   }
 
+  get qualityTier(): QualityTier {
+    return this.quality;
+  }
+
   async mount(container: HTMLElement): Promise<void> {
     this.progress = 0;
     this.assetProgress.fill(0);
@@ -136,14 +141,14 @@ export class SceneManager {
         ?? new THREE.WebGLRenderer({ alpha: false, antialias: this.quality !== 'low' });
       this.renderer = renderer;
       renderer.outputColorSpace = THREE.SRGBColorSpace;
-      renderer.setPixelRatio(Math.min(devicePixelRatio, this.quality === 'low' ? 1 : this.quality === 'high' ? 2 : 1.5));
-      renderer.shadowMap.enabled = this.quality !== 'low';
+      this.applyQualitySettings();
       container.replaceChildren(renderer.domElement);
       this.resize();
       this.resizeObserver = this.dependencies.createResizeObserver?.(() => this.resize())
         ?? new ResizeObserver(() => this.resize());
       this.resizeObserver.observe(container);
       this.createProxySculpture();
+      this.applyQualitySettings();
       this.renderLoop();
 
       const [lion, tools] = await Promise.all([
@@ -154,6 +159,7 @@ export class SceneManager {
       tools.scene.name = 'carving_tools';
       tools.scene.visible = false;
       this.scene.add(tools.scene);
+      this.applyQualitySettings();
       this.reportProgress(1);
     } catch (error) {
       this.stopRuntime();
@@ -164,6 +170,12 @@ export class SceneManager {
   setPaused(paused: boolean): void {
     this.paused = paused;
     if (!paused && !this.animationFrame) this.renderLoop();
+  }
+
+  setQuality(quality: QualityTier): void {
+    if (quality === this.quality) return;
+    this.quality = quality;
+    this.applyQualitySettings();
   }
 
   focusRegion(region: LionRegion): void {
@@ -316,6 +328,30 @@ export class SceneManager {
     }
     this.renderer?.dispose?.();
     this.renderer = undefined;
+  }
+
+  private applyQualitySettings(): void {
+    const profile = QUALITY_PROFILES[this.quality];
+    if (this.renderer) {
+      const ratio = typeof devicePixelRatio === 'number' ? devicePixelRatio : 1;
+      this.renderer.setPixelRatio(Math.min(ratio, profile.pixelRatioCap));
+      this.renderer.shadowMap.enabled = profile.shadows;
+    }
+    this.scene.traverse((object) => {
+      if (object instanceof THREE.DirectionalLight) object.castShadow = profile.shadows;
+      if (!(object instanceof THREE.Mesh)) return;
+      object.castShadow = profile.shadows;
+      object.receiveShadow = profile.shadows;
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      materials.forEach((material) => {
+        if (!(material instanceof THREE.MeshStandardMaterial)) return;
+        const flatShading = profile.materialDetail === 'basic';
+        if (material.flatShading !== flatShading) {
+          material.flatShading = flatShading;
+          material.needsUpdate = true;
+        }
+      });
+    });
   }
 
   private resize(): void {

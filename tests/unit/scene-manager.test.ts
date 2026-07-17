@@ -33,7 +33,7 @@ function createSceneHarness(loadModel: SceneManagerDependencies['loadModel']) {
     clientWidth: { value: 390 },
     clientHeight: { value: 844 },
   });
-  return { cancelFrame, container, dependencies, observer };
+  return { cancelFrame, container, dependencies, observer, renderer };
 }
 
 const emptyGltf = (): GLTF => ({ scene: new THREE.Group() }) as GLTF;
@@ -112,5 +112,21 @@ describe('scene camera gestures', () => {
 
     manager.applyCameraGesture({ scale: 0.001 });
     expect(manager.cameraZoom).toBe(0.75);
+  });
+});
+
+describe('adaptive scene quality', () => {
+  it('updates renderer pixel ratio and shadows without remounting scene state', async () => {
+    const loadModel = vi.fn().mockResolvedValue(emptyGltf());
+    const { container, dependencies, renderer } = createSceneHarness(loadModel);
+    const manager = new SceneManager('high', undefined, dependencies);
+    await manager.mount(container);
+    manager.sculpture.setPhase('roughing', 0.5);
+
+    manager.setQuality('low');
+
+    expect(renderer.setPixelRatio).toHaveBeenLastCalledWith(1);
+    expect(renderer.shadowMap.enabled).toBe(false);
+    expect(manager.qualityTier).toBe('low');
   });
 });

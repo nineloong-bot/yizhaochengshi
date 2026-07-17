@@ -1,0 +1,152 @@
+export const MUTE_STORAGE_KEY = 'yizaocengshi.audio-muted.v1';
+export const VIBRATION_STORAGE_KEY = 'yizaocengshi.vibration-enabled.v1';
+
+const SAMPLE_URLS = {
+  hit1: '/audio/stone-hit-1.ogg',
+  hit2: '/audio/stone-hit-2.ogg',
+  scrape: '/audio/stone-scrape.ogg',
+  workshop: '/audio/workshop.ogg',
+} as const;
+
+type SampleName = keyof typeof SAMPLE_URLS;
+
+interface AudioSourceLike {
+  buffer: AudioBuffer | unknown | null;
+  connect(destination: unknown): void;
+  start(when?: number): void;
+}
+
+interface AudioContextLike {
+  readonly state: string;
+  readonly destination: unknown;
+  resume(): Promise<void>;
+  decodeAudioData(data: ArrayBuffer): Promise<AudioBuffer | unknown>;
+  createBufferSource(): AudioSourceLike;
+}
+
+interface AudioResponseLike {
+  readonly ok: boolean;
+  arrayBuffer(): Promise<ArrayBuffer>;
+}
+
+export interface AudioSystemDependencies {
+  createContext?: () => AudioContextLike;
+  fetch?: (url: string) => Promise<AudioResponseLike>;
+  now?: () => number;
+  storage?: Pick<Storage, 'getItem' | 'setItem'>;
+  vibrate?: (duration: number) => boolean | void;
+}
+
+function createBrowserContext(): AudioContextLike {
+  const Constructor = window.AudioContext
+    ?? (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Constructor) throw new Error('Web Audio is unavailable');
+  return new Constructor();
+}
+
+function availableStorage(): Pick<Storage, 'getItem' | 'setItem'> | undefined {
+  try {
+    return typeof localStorage === 'undefined' ? undefined : localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+export class AudioSystem {
+  private readonly dependencies: Required<Pick<AudioSystemDependencies, 'now'>> & AudioSystemDependencies;
+  private readonly buffers = new Map<SampleName, AudioBuffer | unknown>();
+  private context?: AudioContextLike;
+  private unlockPromise?: Promise<void>;
+  private hitIndex = 0;
+  private lastHitAt = Number.NEGATIVE_INFINITY;
+  private muted: boolean;
+  private vibrationEnabled: boolean;
+
+  constructor(dependencies: AudioSystemDependencies = {}) {
+    const storage = dependencies.storage ?? availableStorage();
+    this.dependencies = { ...dependencies, storage, now: dependencies.now ?? (() => performance.now()) };
+    this.muted = storage?.getItem(MUTE_STORAGE_KEY) === 'true';
+    this.vibrationEnabled = storage?.getItem(VIBRATION_STORAGE_KEY) !== 'false';
+  }
+
+  unlock(): Promise<void> {
+    if (this.unlockPromise) return this.unlockPromise;
+    this.unlockPromise = this.initialize().catch(() => undefined);
+    return this.unlockPromise;
+  }
+
+  hit(): void {
+    if (this.muted) return;
+    const now = this.dependencies.now();
+    if (now - this.lastHitAt < 1000 / 12) return;
+    this.lastHitAt = now;
+
+    const sample: SampleName = this.hitIndex % 2 === 0 ? 'hit1' : 'hit2';
+    this.hitIndex += 1;
+    this.play(sample);
+    if (this.vibrationEnabled) this.vibrate(8);
+  }
+
+  scrape(): void {
+    if (!this.muted) this.play('scrape');
+  }
+
+  setMuted(muted: boolean): void {
+    this.muted = muted;
+    this.persist(MUTE_STORAGE_KEY, String(muted));
+  }
+
+  setVibrationEnabled(enabled: boolean): void {
+    this.vibrationEnabled = enabled;
+    this.persist(VIBRATION_STORAGE_KEY, String(enabled));
+  }
+
+  private async initialize(): Promise<void> {
+    this.context = (this.dependencies.createContext ?? createBrowserContext)();
+    if (this.context.state === 'suspended') await this.context.resume();
+    const fetchAudio = this.dependencies.fetch ?? ((url: string) => fetch(url));
+    await Promise.all((Object.entries(SAMPLE_URLS) as Array<[SampleName, string]>).map(async ([name, url]) => {
+      try {
+        const response = await fetchAudio(url);
+        if (!response.ok) return;
+        const buffer = await this.context?.decodeAudioData(await response.arrayBuffer());
+        if (buffer) this.buffers.set(name, buffer);
+      } catch {
+        // Audio feedback is optional; a failed sample must never block carving.
+      }
+    }));
+  }
+
+  private play(name: SampleName): void {
+    const buffer = this.buffers.get(name);
+    if (!buffer || !this.context) return;
+    try {
+      const source = this.context.createBufferSource();
+      source.buffer = buffer;
+      source.connect(this.context.destination);
+      source.start();
+    } catch {
+      // Playback can be rejected after backgrounding; carving continues silently.
+    }
+  }
+
+  private vibrate(duration: number): void {
+    try {
+      const vibrate = this.dependencies.vibrate
+        ?? (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function'
+          ? navigator.vibrate.bind(navigator)
+          : undefined);
+      vibrate?.(duration);
+    } catch {
+      // Vibration is best-effort and unavailable on some embedded browsers.
+    }
+  }
+
+  private persist(key: string, value: string): void {
+    try {
+      this.dependencies.storage?.setItem(key, value);
+    } catch {
+      // Preference persistence is best-effort in private browsing modes.
+    }
+  }
+}

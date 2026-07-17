@@ -15,6 +15,12 @@ Attribution must remain with public deployments or other distributions of the mo
 
 The chisel, hammer, and polishing stone are original procedural geometry created for this project by `scripts/generate-carving-tools.mjs`. No external art is embedded in `public/models/carving-tools.glb`.
 
+## Audio
+
+`stone-hit-1.ogg`, `stone-hit-2.ogg`, `stone-scrape.ogg`, and `workshop.ogg` are original deterministic audio assets created for this project on 2026-07-17. They contain no external recordings. Fixed-seed pink/brown noise, synthesized sine tones, filters, fades, and limiting were combined with FFmpeg's `lavfi` sources, then encoded as stereo Vorbis in an Ogg container. Seeds 5101/5102 produce the two impacts, 5201 the scrape, and 5301 the workshop ambience. The project's own audio files may be distributed with the application without third-party attribution.
+
+The local FFmpeg build did not include `libvorbis`; its native Vorbis encoder was used with experimental mode and stereo output, then every result was decode-checked with FFmpeg and inspected with `ffprobe`.
+
 ## Visual references
 
 The Cleveland Museum of Art Tang guardian-lion photograph mentioned in project research was treated only as a visual reference. No pixels, texture, or geometry from that photograph are included.
