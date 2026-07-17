@@ -103,7 +103,7 @@ describe('App orchestration', () => {
     expect(app.state.phaseProgress).toBeGreaterThanOrEqual(0.5);
   });
 
-  it('owns quality sampling and routes a tier change to scene and effects', () => {
+  it('routes a quality tier change once through the scene manager', () => {
     const deps = createDeps();
     deps.quality.sample.mockReturnValue('medium');
     const app = new App(deps);
@@ -112,7 +112,7 @@ describe('App orchestration', () => {
 
     expect(deps.quality.sample).toHaveBeenCalledWith(31, false);
     expect(deps.scene.setQuality).toHaveBeenCalledWith('medium');
-    expect(deps.scene.effects.setQuality).toHaveBeenCalledWith('medium');
+    expect(deps.scene.effects.setQuality).not.toHaveBeenCalled();
   });
 
   it('drives gestures, rough drops and every phase through the cultural result', () => {

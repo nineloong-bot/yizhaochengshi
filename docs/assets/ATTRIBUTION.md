@@ -1,5 +1,19 @@
 # Asset attribution
 
+## Shipped asset audit
+
+Audited against `public/` on 2026-07-17. Every shipped model, texture and sound is listed below. No raster or compressed texture files are shipped; the warm-stone appearance is created with runtime materials.
+
+| Shipped path | Type | Creator/origin | License or distribution permission | Source record | Modifications / production record | Audit status |
+| --- | --- | --- | --- | --- | --- | --- |
+| `public/models/quyang-lion.glb` | 3D model | rvscanners, Sketchfab scan | CC BY 4.0; attribution required in deployments/distributions | [Chinese guardian lion](https://sketchfab.com/3d-models/chinese-guardian-lion-afdb632cc23f4c0c9bbaa1100010039f), downloaded 2026-07-16 | Joined/welded/simplified to 66,436 triangles, quantized and Meshopt-compressed; runtime material and named proxy regions | Complete |
+| `public/models/carving-tools.glb` | 3D model | Project-original procedural geometry | Project-original; may be distributed with the application | `scripts/generate-carving-tools.mjs` | Deterministically generates the chisel, hammer and polishing stone | Complete |
+| `public/audio/stone-hit-1.ogg` | Sound | Project-original deterministic synthesis | Project-original; may be distributed with the application | FFmpeg `lavfi`, seed 5101, created 2026-07-17 | Synthesized/filtered/limited; stereo native Vorbis; decode-checked | Complete |
+| `public/audio/stone-hit-2.ogg` | Sound | Project-original deterministic synthesis | Project-original; may be distributed with the application | FFmpeg `lavfi`, seed 5102, created 2026-07-17 | Synthesized/filtered/limited; stereo native Vorbis; decode-checked | Complete |
+| `public/audio/stone-scrape.ogg` | Sound | Project-original deterministic synthesis | Project-original; may be distributed with the application | FFmpeg `lavfi`, seed 5201, created 2026-07-17 | Synthesized/filtered/limited; stereo native Vorbis; decode-checked | Complete |
+| `public/audio/workshop.ogg` | Sound | Project-original deterministic synthesis | Project-original; may be distributed with the application | FFmpeg `lavfi`, seed 5301, created 2026-07-17 | Synthesized/filtered/limited; stereo native Vorbis; decode-checked | Complete |
+| _None shipped_ | Texture | N/A | N/A | `public/` extension inventory | Runtime-generated materials only | Complete |
+
 ## Chinese guardian lion
 
 - **Work:** [Chinese guardian lion](https://sketchfab.com/3d-models/chinese-guardian-lion-afdb632cc23f4c0c9bbaa1100010039f)

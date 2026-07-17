@@ -23,7 +23,6 @@ interface AppScene {
     dust(point: EffectPoint): void;
     dropBlock?(name: string): boolean;
     reset(): void;
-    setQuality?(tier: 'low' | 'medium' | 'high'): void;
   };
   destroy?(): void;
 }
@@ -187,7 +186,6 @@ export class App {
     if (tier === this.qualityTier) return;
     this.qualityTier = tier;
     this.dependencies.scene.setQuality?.(tier);
-    this.dependencies.scene.effects?.setQuality?.(tier);
   }
 
   setMuted(muted: boolean): void {
