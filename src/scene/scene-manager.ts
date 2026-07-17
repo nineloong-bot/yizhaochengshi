@@ -97,6 +97,7 @@ export class SceneManager {
 
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(35, 1, 0.1, 100);
+  private readonly raycaster = new THREE.Raycaster();
   private readonly sculptureRoot = new THREE.Group();
   private readonly loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   private readonly assetProgress = Array.from({ length: ASSET_COUNT }, () => 0);
@@ -119,6 +120,10 @@ export class SceneManager {
 
   get loadProgress(): number {
     return this.progress;
+  }
+
+  get cameraZoom(): number {
+    return this.camera.zoom;
   }
 
   async mount(container: HTMLElement): Promise<void> {
@@ -177,10 +182,24 @@ export class SceneManager {
       -0.25,
       0.25,
     );
-    this.camera.position.z = THREE.MathUtils.clamp(this.camera.position.z / Math.max(0.01, scale), 3.4, 10);
+    this.camera.zoom = THREE.MathUtils.clamp(this.camera.zoom * Math.max(0.01, scale), 0.75, 2.5);
+    this.camera.updateProjectionMatrix();
     this.camera.position.x = THREE.MathUtils.clamp(this.camera.position.x + panX * 0.005, -1.2, 1.2);
     this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y - panY * 0.005, 0.6, 2.8);
     this.camera.lookAt(0, 1.35, 0);
+  }
+
+  raycast(x: number, y: number, activeRegion: LionRegion): THREE.Intersection | undefined {
+    if (!this.container) return undefined;
+    const region = this.sculptureRoot.getObjectByName(activeRegion);
+    if (!region) return undefined;
+    const bounds = this.container.getBoundingClientRect();
+    if (bounds.width <= 0 || bounds.height <= 0) return undefined;
+    this.raycaster.setFromCamera(new THREE.Vector2(
+      ((x - bounds.left) / bounds.width) * 2 - 1,
+      -((y - bounds.top) / bounds.height) * 2 + 1,
+    ), this.camera);
+    return this.raycaster.intersectObject(region, true)[0];
   }
 
   private configureScene(): void {

@@ -102,3 +102,15 @@ describe('scene asset loading', () => {
     expect(cancelFrame).toHaveBeenCalledWith(42);
   });
 });
+
+describe('scene camera gestures', () => {
+  it('enforces the zoom range inside SceneManager', () => {
+    const manager = new SceneManager();
+
+    manager.applyCameraGesture({ scale: 100 });
+    expect(manager.cameraZoom).toBe(2.5);
+
+    manager.applyCameraGesture({ scale: 0.001 });
+    expect(manager.cameraZoom).toBe(0.75);
+  });
+});
