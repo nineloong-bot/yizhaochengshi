@@ -1,24 +1,30 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from '../../src/app';
+import type { QualityTier } from '../../src/scene/scene-manager';
 import { UIController } from '../../src/ui/ui-controller';
 
-function createDeps() {
+function createDeps(restored: ReturnType<typeof import('../../src/core/game-state').createInitialSnapshot> | null = null) {
   return {
     scene: {
       setPaused: vi.fn(),
+      setQuality: vi.fn(),
       focusRegion: vi.fn(),
       applyCameraGesture: vi.fn(),
-      raycast: vi.fn(() => ({ uv: { x: 0.5, y: 0.5 } })),
+      raycast: vi.fn(() => ({ uv: { x: 0.9, y: 0.9 }, point: { x: 1, y: 2, z: 3 } })),
       sculpture: { setPhase: vi.fn(), reset: vi.fn() },
-      effects: { impact: vi.fn(), dust: vi.fn(), reset: vi.fn(), setQuality: vi.fn() },
+      effects: { impact: vi.fn(), dust: vi.fn(), dropBlock: vi.fn(), reset: vi.fn(), setQuality: vi.fn() },
     },
-    ui: { render: vi.fn(), showCultureCards: vi.fn(), setIdleHint: vi.fn(), destroy: vi.fn() },
+    ui: { render: vi.fn(), showCultureCards: vi.fn(), setIdleHint: vi.fn(), notifyInteraction: vi.fn(), destroy: vi.fn() },
     audio: {
       unlock: vi.fn(), hit: vi.fn(), scrape: vi.fn(), setPaused: vi.fn(),
       setMuted: vi.fn(), setVibrationEnabled: vi.fn(),
     },
-    persistence: { save: vi.fn(), load: vi.fn(() => null), clear: vi.fn() },
+    quality: {
+      tier: 'high' as QualityTier,
+      sample: vi.fn((_framesPerSecond: number, _carvingActive?: boolean): QualityTier => 'high'),
+    },
+    persistence: { save: vi.fn(), load: vi.fn(() => restored), clear: vi.fn() },
   };
 }
 
@@ -60,6 +66,89 @@ describe('App orchestration', () => {
     expect(deps.scene.effects.reset).toHaveBeenCalledOnce();
     expect(deps.ui.render).toHaveBeenLastCalledWith(expect.objectContaining({ phase: 'intro' }));
   });
+
+  it('reset from paused resumes runtime and can start a fresh game', () => {
+    const deps = createDeps();
+    const app = new App(deps);
+    app.start();
+    app.pause();
+
+    app.reset();
+    app.start();
+
+    expect(app.state).toMatchObject({ phase: 'tutorial', paused: false, phaseProgress: 0 });
+    expect(deps.scene.setPaused).toHaveBeenLastCalledWith(false);
+    expect(deps.audio.setPaused).toHaveBeenLastCalledWith(false);
+  });
+
+  it('keeps restored coverage at 50 percent after refresh and the next carve sample', () => {
+    const deps = createDeps({ phase: 'shaping', phaseProgress: 0.5, score: 21, paused: false });
+    const app = new App(deps);
+
+    app.refresh();
+    app.handleGesture({ type: 'carve-start', id: 1, x: 100, y: 120 });
+
+    expect(app.state.phaseProgress).toBeGreaterThanOrEqual(0.5);
+  });
+
+  it('keeps live pre-load progress when scene mounting triggers refresh', () => {
+    const deps = createDeps();
+    const app = new App(deps);
+    app.start();
+    app.setProgress(0.5);
+
+    app.refresh();
+    app.handleGesture({ type: 'carve-start', id: 1, x: 100, y: 120 });
+
+    expect(app.state.phaseProgress).toBeGreaterThanOrEqual(0.5);
+  });
+
+  it('owns quality sampling and routes a tier change to scene and effects', () => {
+    const deps = createDeps();
+    deps.quality.sample.mockReturnValue('medium');
+    const app = new App(deps);
+
+    app.samplePerformance(31);
+
+    expect(deps.quality.sample).toHaveBeenCalledWith(31, false);
+    expect(deps.scene.setQuality).toHaveBeenCalledWith('medium');
+    expect(deps.scene.effects.setQuality).toHaveBeenCalledWith('medium');
+  });
+
+  it('drives gestures, rough drops and every phase through the cultural result', () => {
+    let now = 1_000;
+    const deps = createDeps();
+    const app = new App({ ...deps, now: () => now });
+    app.start();
+
+    app.handleGesture({ type: 'carve-start', id: 1, x: 100, y: 120 });
+    expect(deps.scene.effects.impact).toHaveBeenCalledWith({ x: 1, y: 2, z: 3 });
+    expect(deps.scene.effects.dust).toHaveBeenCalled();
+    expect(deps.audio.hit).toHaveBeenCalled();
+    expect(app.state.phaseProgress).toBeGreaterThan(0);
+
+    app.setProgress(1);
+    app.completeCurrentPhase();
+    app.setProgress(0.25);
+    expect(deps.scene.effects.dropBlock).toHaveBeenCalledTimes(3);
+
+    app.setProgress(1);
+    app.completeCurrentPhase();
+    for (let index = 0; index < 3; index += 1) {
+      app.setProgress(1);
+      app.completeCurrentPhase();
+    }
+    now = 126_000;
+    app.setProgress(1);
+    app.completeCurrentPhase();
+
+    expect(app.state).toMatchObject({ phase: 'result', score: 100 });
+    expect(deps.persistence.save).toHaveBeenCalledTimes(6);
+    expect(deps.ui.render).toHaveBeenLastCalledWith(expect.objectContaining({
+      phase: 'result', score: 100, elapsedSeconds: 125,
+    }));
+    expect(deps.ui.showCultureCards).toHaveBeenCalledOnce();
+  });
 });
 
 describe('UIController', () => {
@@ -95,5 +184,17 @@ describe('UIController', () => {
     expect(document.body.textContent).toContain('再雕一次');
     expect(document.body.textContent).toContain('了解曲阳石雕');
     expect(document.body.textContent).toContain('资料来源');
+  });
+
+  it('renders restored sound and vibration preferences in the HUD', () => {
+    const ui = new UIController(document.querySelector('#interface')!, {}, {
+      muted: true,
+      vibrationEnabled: false,
+    });
+
+    ui.render({ phase: 'tutorial', phaseProgress: 0, score: 0, paused: false });
+
+    expect(document.querySelector<HTMLInputElement>('[data-control="sound"]')?.checked).toBe(false);
+    expect(document.querySelector<HTMLInputElement>('[data-control="vibration"]')?.checked).toBe(false);
   });
 });

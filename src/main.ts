@@ -44,19 +44,20 @@ if (!supportsWebGL()) {
   let scene: SceneManager;
   const audio = new AudioSystem();
   const initialQuality = chooseInitialQuality();
-  const quality = new QualityController(initialQuality, 45, (tier) => scene?.setQuality(tier));
+  const quality = new QualityController(initialQuality, 45);
   const ui = new UIController(interfaceRoot, {
     onStart: () => app.start(),
     onReset: () => app.reset(),
     onChangeAngle: () => app.changeAngle(),
     onMutedChange: (muted) => app.setMuted(muted),
     onVibrationChange: (enabled) => app.setVibrationEnabled(enabled),
-  });
+  }, { muted: audio.isMuted, vibrationEnabled: audio.isVibrationEnabled });
   scene = new SceneManager(initialQuality, (progress) => ui.setLoading(progress));
   app = new App({
     scene,
     ui,
     audio,
+    quality,
     persistence: { save: saveProgress, load: loadProgress, clear: clearProgress },
   });
 
@@ -92,7 +93,7 @@ if (!supportsWebGL()) {
   const sampleQuality = (time: number): void => {
     const elapsed = time - previousTime;
     previousTime = time;
-    if (elapsed > 0 && !document.hidden) quality.sample(1000 / elapsed, app.state.phase !== 'intro');
+    if (elapsed > 0 && !document.hidden) app.samplePerformance(1000 / elapsed);
     qualityFrame = requestAnimationFrame(sampleQuality);
   };
   qualityFrame = requestAnimationFrame(sampleQuality);

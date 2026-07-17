@@ -89,14 +89,30 @@ describe('AudioSystem', () => {
 
     expect(storage.getItem(MUTE_STORAGE_KEY)).toBe('true');
     expect(starts).toHaveLength(0);
-    expect(vibrate).not.toHaveBeenCalled();
+    expect(vibrate).toHaveBeenCalledOnce();
 
     audio.setMuted(false);
     audio.setVibrationEnabled(false);
     setNow(200);
     audio.hit();
     expect(starts).toHaveLength(1);
-    expect(vibrate).not.toHaveBeenCalled();
+    expect(vibrate).toHaveBeenCalledOnce();
+  });
+
+  it('exposes restored preferences for initial UI synchronization', () => {
+    const values = new Map([
+      [MUTE_STORAGE_KEY, 'true'],
+      ['yizaocengshi.vibration-enabled.v1', 'false'],
+    ]);
+    const audio = new AudioSystem({
+      storage: {
+        getItem: (key) => values.get(key) ?? null,
+        setItem: (key, value) => values.set(key, value),
+      },
+    });
+
+    expect(audio.isMuted).toBe(true);
+    expect(audio.isVibrationEnabled).toBe(false);
   });
 
   it('continues silently when sample decoding fails', async () => {

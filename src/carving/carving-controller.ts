@@ -23,7 +23,10 @@ export class CarvingController {
     private readonly callbacks: CarvingCallbacks = {},
     private readonly coverage = new CoverageTracker(32, 32, 0.85),
     private readonly brushRadius = 0.08,
-  ) {}
+    initialProgress = 0,
+  ) {
+    if (initialProgress > 0) this.coverage.seed(initialProgress);
+  }
 
   handle(event: GestureEvent): void {
     switch (event.type) {

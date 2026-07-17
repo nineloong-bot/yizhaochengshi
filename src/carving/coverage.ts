@@ -1,11 +1,13 @@
 export class CoverageTracker {
   private readonly cells: Uint8Array;
   private coveredCells = 0;
+  private seededFraction = 0;
 
   constructor(
     private readonly width: number,
     private readonly height: number,
     private readonly completionThreshold = 0.85,
+    initialProgress = 0,
   ) {
     if (!Number.isInteger(width) || width <= 0 || !Number.isInteger(height) || height <= 0) {
       throw new RangeError('Coverage grid dimensions must be positive integers');
@@ -14,6 +16,16 @@ export class CoverageTracker {
       throw new RangeError('Completion threshold must be between 0 and 1');
     }
     this.cells = new Uint8Array(width * height);
+    this.seed(initialProgress);
+  }
+
+  seed(progress: number): void {
+    const initial = Number.isFinite(progress) ? Math.min(1, Math.max(0, progress)) : 0;
+    const seededCells = Math.floor(initial * this.cells.length);
+    this.cells.fill(0);
+    this.cells.fill(1, 0, seededCells);
+    this.coveredCells = seededCells;
+    this.seededFraction = initial - (seededCells / this.cells.length);
   }
 
   addSample(u: number, v: number, radius: number): number {
@@ -37,7 +49,7 @@ export class CoverageTracker {
   }
 
   progress(): number {
-    return Math.min(1, Math.max(0, this.coveredCells / this.cells.length));
+    return Math.min(1, Math.max(0, (this.coveredCells / this.cells.length) + this.seededFraction));
   }
 
   get complete(): boolean {

@@ -424,9 +424,8 @@ a { color: var(--gilt-bright); }
 
 .result-card {
   position: relative;
-  width: min(100%, 22rem);
+  width: min(100%, 22rem, calc(72dvh * 9 / 16));
   aspect-ratio: 9 / 16;
-  max-height: 72dvh;
   margin: 0 auto;
   padding: 1.2rem;
   overflow: hidden;

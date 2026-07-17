@@ -9,6 +9,11 @@ export interface UIActions {
   onVibrationChange?: (enabled: boolean) => void;
 }
 
+export interface UIPreferences {
+  muted?: boolean;
+  vibrationEnabled?: boolean;
+}
+
 type UIState = GameSnapshot & { elapsedSeconds?: number };
 
 const TOOLS: Partial<Record<GamePhase, string>> = {
@@ -30,7 +35,10 @@ export class UIController {
   constructor(
     private readonly root: HTMLElement,
     private readonly actions: UIActions,
+    preferences: UIPreferences = {},
   ) {
+    this.muted = preferences.muted ?? false;
+    this.vibrationEnabled = preferences.vibrationEnabled ?? true;
     this.root.addEventListener('click', this.handleClick);
     this.root.addEventListener('change', this.handleChange);
   }

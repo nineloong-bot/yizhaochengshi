@@ -4,6 +4,26 @@ import { CarvingController } from '../../src/carving/carving-controller';
 import { CoverageTracker } from '../../src/carving/coverage';
 
 describe('CoverageTracker', () => {
+  it('seeds restored coverage without regressing on the next sample', () => {
+    const tracker = new CoverageTracker(20, 20, 0.85, 0.5);
+
+    expect(tracker.progress()).toBe(0.5);
+    expect(tracker.addSample(0.9, 0.9, 0.05)).toBeGreaterThanOrEqual(0.5);
+    expect(tracker.complete).toBe(false);
+  });
+
+  it('keeps the 85 percent completion threshold after seeding', () => {
+    const tracker = new CoverageTracker(20, 20, 0.85, 0.84);
+    expect(tracker.complete).toBe(false);
+
+    for (let x = 0; x <= 1 && !tracker.complete; x += 0.05) {
+      tracker.addSample(x, 0.9, 0.08);
+    }
+
+    expect(tracker.progress()).toBeGreaterThanOrEqual(0.85);
+    expect(tracker.complete).toBe(true);
+  });
+
   it('reduces reward for repeated samples and completes at 85 percent', () => {
     const tracker = new CoverageTracker(20, 20, 0.85);
     const first = tracker.addSample(0.5, 0.5, 0.15);

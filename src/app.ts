@@ -7,6 +7,7 @@ type EffectPoint = { x: number; y: number; z: number };
 
 interface AppScene {
   setPaused(paused: boolean): void;
+  setQuality?(tier: 'low' | 'medium' | 'high'): void;
   focusRegion?(region: LionRegion): void;
   applyCameraGesture(gesture: { deltaX?: number; deltaY?: number; scale?: number; panX?: number; panY?: number }): void;
   raycast(x: number, y: number, region: LionRegion): {
@@ -50,10 +51,16 @@ interface AppPersistence {
   clear(): void;
 }
 
+interface AppQuality {
+  readonly tier: 'low' | 'medium' | 'high';
+  sample(framesPerSecond: number, carvingActive?: boolean): 'low' | 'medium' | 'high';
+}
+
 export interface AppDependencies {
   scene: AppScene;
   ui: AppUI;
   audio?: AppAudio;
+  quality: AppQuality;
   persistence: AppPersistence;
   now?: () => number;
 }
@@ -74,8 +81,10 @@ export class App {
   private controller?: CarvingController;
   private startedAt?: number;
   private destroyed = false;
+  private qualityTier: 'low' | 'medium' | 'high';
 
   constructor(private readonly dependencies: AppDependencies) {
+    this.qualityTier = dependencies.quality.tier;
     this.snapshot = dependencies.persistence.load() ?? createInitialSnapshot();
     if (this.snapshot.phase !== 'intro') this.startedAt = this.now();
     this.synchronize();
@@ -166,7 +175,19 @@ export class App {
     this.dependencies.persistence.clear();
     this.dependencies.scene.sculpture.reset();
     this.dependencies.scene.effects?.reset();
+    this.dependencies.scene.setPaused(false);
+    this.dependencies.audio?.setPaused?.(false);
     this.synchronize();
+  }
+
+  samplePerformance(framesPerSecond: number): void {
+    if (this.destroyed || this.snapshot.paused) return;
+    const carvingActive = CARVING_PHASES.has(this.snapshot.phase);
+    const tier = this.dependencies.quality.sample(framesPerSecond, carvingActive);
+    if (tier === this.qualityTier) return;
+    this.qualityTier = tier;
+    this.dependencies.scene.setQuality?.(tier);
+    this.dependencies.scene.effects?.setQuality?.(tier);
   }
 
   setMuted(muted: boolean): void {
@@ -204,7 +225,7 @@ export class App {
         ? new CarvingController(this.dependencies.scene, region, {
           onProgress: (progress) => this.setProgress(progress),
           onComplete: () => this.completeCurrentPhase(),
-        })
+        }, undefined, undefined, this.snapshot.phaseProgress)
         : undefined;
     }
     this.dependencies.ui.render(this.viewState());

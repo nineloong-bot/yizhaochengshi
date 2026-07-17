@@ -87,15 +87,24 @@ export class AudioSystem {
     return this.unlockPromise;
   }
 
+  get isMuted(): boolean {
+    return this.muted;
+  }
+
+  get isVibrationEnabled(): boolean {
+    return this.vibrationEnabled;
+  }
+
   hit(): void {
-    if (this.muted) return;
     const now = this.dependencies.now();
     if (now - this.lastHitAt < 1000 / 12) return;
     this.lastHitAt = now;
 
-    const sample: SampleName = this.hitIndex % 2 === 0 ? 'hit1' : 'hit2';
-    this.hitIndex += 1;
-    this.play(sample);
+    if (!this.muted) {
+      const sample: SampleName = this.hitIndex % 2 === 0 ? 'hit1' : 'hit2';
+      this.hitIndex += 1;
+      this.play(sample);
+    }
     if (this.vibrationEnabled) this.vibrate(8);
   }
 
