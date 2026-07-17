@@ -3,6 +3,7 @@ import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
 import { QUALITY_PROFILES } from '../performance/quality-controller';
+import type { GamePhase } from '../core/game-state';
 import { EffectsSystem } from './effects-system';
 import { LION_REGIONS, ROUGH_GROUPS, SculptureSystem, type LionRegion, type SculptureAdapter } from './sculpture-system';
 
@@ -20,6 +21,7 @@ interface SceneRenderer {
   readonly domElement: Node;
   outputColorSpace: string;
   readonly shadowMap: { enabled: boolean };
+  localClippingEnabled: boolean;
   setPixelRatio(ratio: number): void;
   setSize(width: number, height: number, updateStyle?: boolean): void;
   render(scene: THREE.Scene, camera: THREE.Camera): void;
@@ -41,6 +43,19 @@ export interface SceneManagerDependencies {
 
 const ASSET_COUNT = 2;
 const LOADING_PROGRESS_CEILING = 0.99;
+
+export function projectSilhouetteCoverage(u: number, v: number): THREE.Vector2 {
+  const x = THREE.MathUtils.clamp(u, 0, 1) * 2 - 1;
+  const y = THREE.MathUtils.clamp(v, 0, 1) * 2 - 1;
+  const radius = Math.min(1, Math.hypot(x, y));
+  const largest = Math.max(Math.abs(x), Math.abs(y));
+  if (largest === 0) return new THREE.Vector2(0.5, 0.5);
+  const expansion = radius / largest;
+  return new THREE.Vector2(
+    THREE.MathUtils.clamp((x * expansion + 1) / 2, 0, 1),
+    THREE.MathUtils.clamp((y * expansion + 1) / 2, 0, 1),
+  );
+}
 
 export class AssetLoadError extends Error {
   readonly name = 'AssetLoadError';
@@ -88,6 +103,26 @@ class ThreeSculptureAdapter implements SculptureAdapter {
     mesh.material.roughness = THREE.MathUtils.lerp(0.96, 0.38, mix);
   }
 
+  setLicensedReveal(reveal: number, polish: number, finish: number): void {
+    const licensed = this.root.getObjectByName('licensed_lion_scan');
+    if (!licensed) return;
+    const visible = reveal > 0;
+    const cutoff = THREE.MathUtils.lerp(-0.05, 2.95, reveal);
+    licensed.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      object.visible = visible;
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      materials.forEach((material) => {
+        if (!(material instanceof THREE.MeshStandardMaterial)) return;
+        material.clippingPlanes = reveal >= 1 ? [] : [new THREE.Plane(new THREE.Vector3(0, -1, 0), cutoff)];
+        material.color.copy(this.roughColor).lerp(this.polishedColor, polish);
+        material.roughness = THREE.MathUtils.lerp(0.94, 0.3, polish);
+        material.emissive.setRGB(0.08 * finish, 0.06 * finish, 0.025 * finish);
+        material.needsUpdate = true;
+      });
+    });
+  }
+
   reset(): void {
     ROUGH_GROUPS.forEach((name) => this.setVisible(name, true));
     LION_REGIONS.forEach((name) => this.setMaterialMix(name, 0));
@@ -111,6 +146,9 @@ export class SceneManager {
   private paused = false;
   private progress = 0;
   private previousFrameTime = 0;
+  private toolRoot?: THREE.Group;
+  private toolPhase: GamePhase = 'intro';
+  private angleIndex = -1;
 
   constructor(
     private quality: QualityTier = 'medium',
@@ -145,6 +183,7 @@ export class SceneManager {
         ?? new THREE.WebGLRenderer({ alpha: false, antialias: this.quality !== 'low' });
       this.renderer = renderer;
       renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.localClippingEnabled = true;
       this.applyQualitySettings();
       container.replaceChildren(renderer.domElement);
       this.resize();
@@ -161,8 +200,10 @@ export class SceneManager {
       ]);
       this.prepareLion(lion.scene);
       tools.scene.name = 'carving_tools';
-      tools.scene.visible = false;
-      this.scene.add(tools.scene);
+      this.toolRoot = tools.scene;
+      this.scene.add(this.toolRoot);
+      this.effects.setToolVisual(this.toolRoot);
+      this.setToolPhase(this.toolPhase);
       this.applyQualitySettings();
       this.reportProgress(1);
     } catch (error) {
@@ -199,6 +240,35 @@ export class SceneManager {
     this.camera.lookAt(target);
   }
 
+  cycleAngle(): number {
+    const usefulAngles = [-Math.PI / 4, 0, Math.PI / 4, Math.PI / 8];
+    this.angleIndex = (this.angleIndex + 1) % usefulAngles.length;
+    const yaw = usefulAngles[this.angleIndex];
+    this.sculptureRoot.rotation.y = yaw;
+    return yaw;
+  }
+
+  setToolPhase(phase: GamePhase): void {
+    this.toolPhase = phase;
+    if (!this.toolRoot) return;
+    const chisel = this.toolRoot.getObjectByName('chisel');
+    const hammer = this.toolRoot.getObjectByName('hammer');
+    const polishingStone = this.toolRoot.getObjectByName('polishing_stone');
+    const chiselActive = ['tutorial', 'roughing', 'shaping', 'detailing'].includes(phase);
+    const polishActive = phase === 'polishing' || phase === 'finishing';
+    if (chisel) chisel.visible = chiselActive;
+    if (hammer) hammer.visible = chiselActive;
+    if (polishingStone) polishingStone.visible = polishActive;
+    this.toolRoot.visible = chiselActive || polishActive;
+  }
+
+  positionTool(point: { x: number; y: number; z: number }): void {
+    if (!this.toolRoot) return;
+    this.toolRoot.position.set(point.x, point.y, point.z);
+    this.toolRoot.rotation.set(-0.35, 0, -0.55);
+    this.effects.setToolVisual(this.toolRoot);
+  }
+
   applyCameraGesture({ deltaX = 0, deltaY = 0, scale = 1, panX = 0, panY = 0 }: CameraGesture): void {
     this.sculptureRoot.rotation.y += deltaX * 0.008;
     this.sculptureRoot.rotation.x = THREE.MathUtils.clamp(
@@ -223,7 +293,40 @@ export class SceneManager {
       ((x - bounds.left) / bounds.width) * 2 - 1,
       -((y - bounds.top) / bounds.height) * 2 + 1,
     ), this.camera);
-    return this.raycaster.intersectObject(region, true)[0];
+    const hit = this.raycaster.intersectObject(region, true)[0];
+    if (!hit) return undefined;
+    hit.uv = this.projectedCoverageUv(region, x, y, bounds);
+    return hit;
+  }
+
+  private projectedCoverageUv(
+    region: THREE.Object3D,
+    x: number,
+    y: number,
+    viewport: DOMRect,
+  ): THREE.Vector2 {
+    this.sculptureRoot.updateMatrixWorld(true);
+    this.camera.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(region);
+    const min = new THREE.Vector2(Infinity, Infinity);
+    const max = new THREE.Vector2(-Infinity, -Infinity);
+    for (const worldX of [box.min.x, box.max.x]) {
+      for (const worldY of [box.min.y, box.max.y]) {
+        for (const worldZ of [box.min.z, box.max.z]) {
+          const projected = new THREE.Vector3(worldX, worldY, worldZ).project(this.camera);
+          const screenX = viewport.left + ((projected.x + 1) / 2) * viewport.width;
+          const screenY = viewport.top + ((1 - projected.y) / 2) * viewport.height;
+          min.x = Math.min(min.x, screenX);
+          min.y = Math.min(min.y, screenY);
+          max.x = Math.max(max.x, screenX);
+          max.y = Math.max(max.y, screenY);
+        }
+      }
+    }
+    return projectSilhouetteCoverage(
+      THREE.MathUtils.clamp((x - min.x) / Math.max(1, max.x - min.x), 0, 1),
+      THREE.MathUtils.clamp((y - min.y) / Math.max(1, max.y - min.y), 0, 1),
+    );
   }
 
   private configureScene(): void {
@@ -306,15 +409,15 @@ export class SceneManager {
     normalized.scale.setScalar(scale);
     normalized.position.y = 1.42;
     normalized.add(root);
-    const stone = new THREE.MeshStandardMaterial({ color: 0xe7dfce, roughness: 0.72, metalness: 0 });
     normalized.traverse((object) => {
       if (object instanceof THREE.Mesh) {
-        object.material = stone;
+        object.material = new THREE.MeshStandardMaterial({ color: 0xb4aa97, roughness: 0.94, metalness: 0 });
         object.castShadow = true;
         object.receiveShadow = true;
       }
     });
     this.sculptureRoot.add(normalized);
+    this.sculpture.setPhase('intro', 0);
   }
 
   private reportProgress(progress: number): void {

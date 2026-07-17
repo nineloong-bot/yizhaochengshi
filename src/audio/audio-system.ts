@@ -12,8 +12,10 @@ type SampleName = keyof typeof SAMPLE_URLS;
 
 interface AudioSourceLike {
   buffer: AudioBuffer | unknown | null;
+  loop?: boolean;
   connect(destination: unknown): void;
   start(when?: number): void;
+  stop?(when?: number): void;
 }
 
 interface AudioContextLike {
@@ -71,6 +73,8 @@ export class AudioSystem {
   private unlockPromise?: Promise<void>;
   private hitIndex = 0;
   private lastHitAt = Number.NEGATIVE_INFINITY;
+  private lastScrapeAt = Number.NEGATIVE_INFINITY;
+  private workshopSource?: AudioSourceLike;
   private muted: boolean;
   private vibrationEnabled: boolean;
 
@@ -109,6 +113,9 @@ export class AudioSystem {
   }
 
   scrape(): void {
+    const now = this.dependencies.now();
+    if (now - this.lastScrapeAt < 1000 / 8) return;
+    this.lastScrapeAt = now;
     if (!this.muted) this.play('scrape');
   }
 
@@ -125,6 +132,8 @@ export class AudioSystem {
   setMuted(muted: boolean): void {
     this.muted = muted;
     this.persist(MUTE_STORAGE_KEY, String(muted));
+    if (muted) this.stopWorkshop();
+    else this.startWorkshop();
   }
 
   setVibrationEnabled(enabled: boolean): void {
@@ -146,6 +155,7 @@ export class AudioSystem {
         // Audio feedback is optional; a failed sample must never block carving.
       }
     }));
+    this.startWorkshop();
   }
 
   private play(name: SampleName): void {
@@ -159,6 +169,27 @@ export class AudioSystem {
     } catch {
       // Playback can be rejected after backgrounding; carving continues silently.
     }
+  }
+
+  private startWorkshop(): void {
+    if (this.muted || this.workshopSource || !this.context) return;
+    const buffer = this.buffers.get('workshop');
+    if (!buffer) return;
+    try {
+      const source = this.context.createBufferSource();
+      source.buffer = buffer;
+      source.loop = true;
+      source.connect(this.context.destination);
+      source.start();
+      this.workshopSource = source;
+    } catch {
+      this.workshopSource = undefined;
+    }
+  }
+
+  private stopWorkshop(): void {
+    try { this.workshopSource?.stop?.(); } catch { /* already stopped */ }
+    this.workshopSource = undefined;
   }
 
   private vibrate(duration: number): void {

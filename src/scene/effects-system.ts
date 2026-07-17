@@ -35,7 +35,8 @@ export class EffectsSystem {
   private readonly dustParticles: Particle[];
   private readonly allParticles: Particle[];
   private readonly drops: DropAnimation[] = [];
-  private readonly toolStartZ: number;
+  private toolStartZ = 0;
+  private toolVisual?: THREE.Object3D;
   private particleCap: number;
   private randomState = 0x1a2b3c4d;
   private recoilRemaining = 0;
@@ -43,13 +44,13 @@ export class EffectsSystem {
   constructor(
     scene: THREE.Scene,
     private readonly roughRoot: THREE.Object3D,
-    private readonly toolVisual?: THREE.Object3D,
+    toolVisual?: THREE.Object3D,
     quality: QualityTier = 'medium',
   ) {
     this.root.name = 'carving_effects';
     scene.add(this.root);
     this.particleCap = QUALITY_PROFILES[quality].particleCap;
-    this.toolStartZ = toolVisual?.position.z ?? 0;
+    this.setToolVisual(toolVisual);
 
     const chipGeometry = new THREE.TetrahedronGeometry(0.025, 0);
     const chipMaterial = new THREE.MeshStandardMaterial({ color: 0xc2b7a2, roughness: 1 });
@@ -81,6 +82,11 @@ export class EffectsSystem {
   impact(point: EffectPoint): void {
     this.emit(this.chips, point, 6, 0.48, 1.7);
     this.recoilRemaining = 0.08;
+  }
+
+  setToolVisual(toolVisual?: THREE.Object3D): void {
+    this.toolVisual = toolVisual;
+    this.toolStartZ = toolVisual?.position.z ?? 0;
   }
 
   dust(point: EffectPoint): void {

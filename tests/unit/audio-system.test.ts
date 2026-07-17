@@ -11,7 +11,9 @@ function audioHarness(options: { decodeRejects?: boolean; useNavigatorVibration?
   const starts: string[] = [];
   const source = () => ({
     buffer: undefined as { id: string } | undefined,
+    loop: false,
     connect: vi.fn(),
+    stop: vi.fn(),
     start: vi.fn(function start(this: { buffer?: { id: string } }) {
       if (this.buffer) starts.push(this.buffer.id);
     }),
@@ -76,8 +78,9 @@ describe('AudioSystem', () => {
       audio.hit();
     }
 
-    expect(starts).toHaveLength(12);
-    expect(starts).toEqual(Array.from({ length: 12 }, (_, index) => String((index % 2) + 1)));
+    const impacts = starts.filter((id) => id === '1' || id === '2');
+    expect(impacts).toHaveLength(12);
+    expect(impacts).toEqual(Array.from({ length: 12 }, (_, index) => String((index % 2) + 1)));
   });
 
   it('persists mute and honors the independent vibration toggle', async () => {
@@ -88,14 +91,14 @@ describe('AudioSystem', () => {
     audio.hit();
 
     expect(storage.getItem(MUTE_STORAGE_KEY)).toBe('true');
-    expect(starts).toHaveLength(0);
+    expect(starts.filter((id) => id === '1' || id === '2')).toHaveLength(0);
     expect(vibrate).toHaveBeenCalledOnce();
 
     audio.setMuted(false);
     audio.setVibrationEnabled(false);
     setNow(200);
     audio.hit();
-    expect(starts).toHaveLength(1);
+    expect(starts.filter((id) => id === '1' || id === '2')).toHaveLength(1);
     expect(vibrate).toHaveBeenCalledOnce();
   });
 
@@ -142,5 +145,29 @@ describe('AudioSystem', () => {
 
     expect(vibrate).toHaveBeenCalledOnce();
     expect(vibrate).toHaveBeenCalledWith(8);
+  });
+
+  it('starts one looping workshop ambience after unlock and restarts it after unmuting', async () => {
+    const { audio, context, starts } = audioHarness();
+    await audio.unlock();
+
+    expect(starts.filter((id) => id === '3')).toHaveLength(1);
+    expect(context.createBufferSource).toHaveBeenCalled();
+    const ambience = context.createBufferSource.mock.results[0]?.value;
+    expect(ambience.loop).toBe(true);
+
+    audio.setMuted(true);
+    audio.setMuted(false);
+    expect(starts.filter((id) => id === '3')).toHaveLength(2);
+  });
+
+  it('throttles scrape playback to eight times per second', async () => {
+    const { audio, setNow, starts } = audioHarness();
+    await audio.unlock();
+    for (let index = 0; index < 20; index += 1) {
+      setNow(index * 50);
+      audio.scrape();
+    }
+    expect(starts.filter((id) => id === '3')).toHaveLength(1 + 7);
   });
 });

@@ -18,6 +18,7 @@ export type LionRegion = (typeof LION_REGIONS)[number];
 export interface SculptureAdapter {
   setVisible(name: string, visible: boolean): void;
   setMaterialMix(name: LionRegion, mix: number): void;
+  setLicensedReveal?(reveal: number, polish: number, finish: number): void;
   reset(): void;
 }
 
@@ -49,20 +50,36 @@ export class SculptureSystem {
   setPhase(phase: GamePhase, progress = 0): void {
     const amount = clamp01(progress);
 
-    if (phase === 'roughing') {
-      const hiddenCount = Math.floor(amount * ROUGH_GROUPS.length);
-      // Rough pieces are hidden as the player breaks them away.
-      ROUGH_GROUPS.forEach((name, index) => this.adapter.setVisible(name, index >= hiddenCount));
-      return;
-    }
+    const roughProgress = phase === 'roughing' ? amount : (
+      ['shaping', 'detailing', 'polishing', 'finishing', 'result'].includes(phase) ? 1 : 0
+    );
+    const hiddenCount = phase === 'roughing'
+      ? Math.floor(roughProgress * ROUGH_GROUPS.length)
+      : Math.ceil(roughProgress * ROUGH_GROUPS.length);
+    ROUGH_GROUPS.forEach((name, index) => this.adapter.setVisible(name, index >= hiddenCount));
 
-    if (phase === 'shaping') revealSequence(this.adapter, ['lion_head', 'lion_chest', 'lion_paws'], amount);
-    if (phase === 'detailing') revealSequence(this.adapter, ['lion_mane', 'lion_face'], amount);
-    if (phase === 'polishing') this.setPolish(amount);
-    if (phase === 'finishing' || phase === 'result') {
-      LION_REGIONS.forEach((region) => this.revealRegion(region, 1));
-      this.setPolish(1);
-    }
+    const shapingProgress = phase === 'shaping' ? amount : (
+      ['detailing', 'polishing', 'finishing', 'result'].includes(phase) ? 1 : 0
+    );
+    revealSequence(this.adapter, ['lion_head', 'lion_chest', 'lion_paws'], shapingProgress);
+
+    const detailingProgress = phase === 'detailing' ? amount : (
+      ['polishing', 'finishing', 'result'].includes(phase) ? 1 : 0
+    );
+    revealSequence(this.adapter, ['lion_mane', 'lion_face'], detailingProgress);
+
+    const reveal = phase === 'roughing' ? amount * 0.25
+      : phase === 'shaping' ? 0.25 + amount * 0.25
+        : phase === 'detailing' ? 0.5 + amount * 0.5
+          : ['polishing', 'finishing', 'result'].includes(phase) ? 1 : 0;
+    const polish = phase === 'polishing' ? amount
+      : ['finishing', 'result'].includes(phase) ? 1 : 0;
+    const finish = phase === 'finishing' ? amount : phase === 'result' ? 1 : 0;
+    this.polish = polish;
+    this.adapter.setLicensedReveal?.(reveal, polish, finish);
+
+    // Region proxies stay as raycast guides. Their material reveal is cumulative,
+    // while final polish is applied only to the licensed scan above.
   }
 
   reset(): void {

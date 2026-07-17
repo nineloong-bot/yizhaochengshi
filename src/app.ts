@@ -9,6 +9,9 @@ interface AppScene {
   setPaused(paused: boolean): void;
   setQuality?(tier: 'low' | 'medium' | 'high'): void;
   focusRegion?(region: LionRegion): void;
+  cycleAngle?(): number;
+  setToolPhase?(phase: GamePhase): void;
+  positionTool?(point: EffectPoint): void;
   applyCameraGesture(gesture: { deltaX?: number; deltaY?: number; scale?: number; panX?: number; panY?: number }): void;
   raycast(x: number, y: number, region: LionRegion): {
     uv?: { x: number; y: number };
@@ -109,7 +112,7 @@ export class App {
     const previous = this.snapshot.phaseProgress;
     const transitioned = transition(this.snapshot, { type: 'SET_PROGRESS', value });
     const earned = (Math.max(0, transitioned.phaseProgress - previous) * 100) / 6;
-    this.snapshot = { ...transitioned, score: Math.min(100, Math.round(this.snapshot.score + earned)) };
+    this.snapshot = { ...transitioned, score: Math.min(100, this.snapshot.score + earned) };
     if (this.snapshot.phase === 'roughing') {
       const previousBlocks = Math.floor(previous * 12);
       const currentBlocks = Math.floor(transitioned.phaseProgress * 12);
@@ -142,6 +145,7 @@ export class App {
       const region = PHASE_REGIONS[this.snapshot.phase];
       const point = region ? this.dependencies.scene.raycast(event.x, event.y, region)?.point : undefined;
       if (point) {
+        this.dependencies.scene.positionTool?.(point);
         this.dependencies.scene.effects?.impact(point);
         this.dependencies.scene.effects?.dust(point);
         if (this.snapshot.phase === 'polishing') this.dependencies.audio?.scrape?.();
@@ -197,8 +201,7 @@ export class App {
   }
 
   changeAngle(): void {
-    const region = PHASE_REGIONS[this.snapshot.phase];
-    if (region) this.dependencies.scene.focusRegion?.(region);
+    this.dependencies.scene.cycleAngle?.();
   }
 
   refresh(): void {
@@ -217,6 +220,7 @@ export class App {
 
   private synchronize(rebuildController = true): void {
     this.dependencies.scene.sculpture.setPhase(this.snapshot.phase, this.snapshot.phaseProgress);
+    this.dependencies.scene.setToolPhase?.(this.snapshot.phase);
     if (rebuildController) {
       const region = PHASE_REGIONS[this.snapshot.phase];
       this.controller = region

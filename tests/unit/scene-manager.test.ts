@@ -6,6 +6,7 @@ import {
   AssetLoadError,
   SceneManager,
   loadAssetWithRetry,
+  projectSilhouetteCoverage,
   type SceneManagerDependencies,
 } from '../../src/scene/scene-manager';
 
@@ -13,6 +14,7 @@ function createSceneHarness(loadModel: SceneManagerDependencies['loadModel']) {
   const renderer = {
     domElement: document.createElement('canvas'),
     outputColorSpace: THREE.LinearSRGBColorSpace,
+    localClippingEnabled: false,
     setPixelRatio: vi.fn(),
     shadowMap: { enabled: false },
     setSize: vi.fn(),
@@ -112,6 +114,84 @@ describe('scene camera gestures', () => {
 
     manager.applyCameraGesture({ scale: 0.001 });
     expect(manager.cameraZoom).toBe(0.75);
+  });
+
+  it('cycles useful bounded sculpture yaws instead of refocusing the same region', () => {
+    const manager = new SceneManager();
+    const first = manager.cycleAngle();
+    const second = manager.cycleAngle();
+    const third = manager.cycleAngle();
+    expect(new Set([first, second, third]).size).toBe(3);
+    expect([first, second, third].every((yaw) => Math.abs(yaw) <= Math.PI / 3)).toBe(true);
+  });
+});
+
+describe('projected coverage mapping', () => {
+  it('expands the circular raycast silhouette to reachable square coverage edges', () => {
+    expect(projectSilhouetteCoverage(0.5, 0.5)).toEqual(new THREE.Vector2(0.5, 0.5));
+    const diagonal = Math.SQRT1_2;
+    expect(projectSilhouetteCoverage((diagonal + 1) / 2, (diagonal + 1) / 2)).toEqual(new THREE.Vector2(1, 1));
+  });
+});
+
+describe('loaded visual integration', () => {
+  it('applies clipping reveal and polish to the real loaded lion material', async () => {
+    let lionMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | undefined;
+    const loadModel = vi.fn(async (url: string) => {
+      const root = new THREE.Group();
+      if (url.includes('quyang-lion')) {
+        lionMesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+        root.add(lionMesh);
+      } else {
+        for (const name of ['chisel', 'hammer', 'polishing_stone']) {
+          const node = new THREE.Group(); node.name = name; root.add(node);
+        }
+      }
+      return { scene: root } as GLTF;
+    });
+    const { container, dependencies, renderer } = createSceneHarness(loadModel);
+    const manager = new SceneManager('medium', undefined, dependencies);
+    await manager.mount(container);
+
+    manager.sculpture.setPhase('tutorial', 0);
+    expect(lionMesh?.visible).toBe(false);
+    manager.sculpture.setPhase('detailing', 0.5);
+    expect(lionMesh?.visible).toBe(true);
+    expect(lionMesh?.material.clippingPlanes).toHaveLength(1);
+    manager.sculpture.setPhase('polishing', 0.5);
+    expect(lionMesh?.material.roughness).toBeLessThan(0.72);
+    expect(renderer.localClippingEnabled).toBe(true);
+  });
+
+  it('switches loaded tools, moves them to hits, and recoils the actual tool visual', async () => {
+    const toolNodes = new Map<string, THREE.Group>();
+    const loadModel = vi.fn(async (url: string) => {
+      const root = new THREE.Group();
+      if (url.includes('carving-tools')) {
+        for (const name of ['chisel', 'hammer', 'polishing_stone']) {
+          const node = new THREE.Group(); node.name = name; root.add(node); toolNodes.set(name, node);
+        }
+      } else root.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()));
+      return { scene: root } as GLTF;
+    });
+    const { container, dependencies } = createSceneHarness(loadModel);
+    const manager = new SceneManager('medium', undefined, dependencies);
+    await manager.mount(container);
+
+    manager.setToolPhase('detailing');
+    expect(toolNodes.get('chisel')?.visible).toBe(true);
+    expect(toolNodes.get('hammer')?.visible).toBe(true);
+    expect(toolNodes.get('polishing_stone')?.visible).toBe(false);
+    manager.positionTool({ x: 1, y: 2, z: 3 });
+    expect(toolNodes.get('chisel')?.parent?.position.toArray()).toEqual([1, 2, 3]);
+    manager.effects.impact({ x: 1, y: 2, z: 3 });
+    manager.effects.update(0.025);
+    expect(toolNodes.get('chisel')?.parent?.position.z).not.toBe(3);
+
+    manager.setToolPhase('polishing');
+    expect(toolNodes.get('chisel')?.visible).toBe(false);
+    expect(toolNodes.get('hammer')?.visible).toBe(false);
+    expect(toolNodes.get('polishing_stone')?.visible).toBe(true);
   });
 });
 

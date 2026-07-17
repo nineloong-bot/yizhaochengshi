@@ -73,3 +73,11 @@ export const SOURCE_LINKS = [
     url: 'https://scjg.hebei.gov.cn/info/112697',
   },
 ];
+
+export const ASSET_CREDITS = [{
+  title: 'Chinese guardian lion',
+  creator: 'rvscanners',
+  sourceUrl: 'https://sketchfab.com/3d-models/chinese-guardian-lion-afdb632cc23f4c0c9bbaa1100010039f',
+  licenseLabel: 'CC BY 4.0',
+  licenseUrl: 'https://creativecommons.org/licenses/by/4.0/',
+}] as const;

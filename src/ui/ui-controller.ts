@@ -1,4 +1,4 @@
-import { CULTURE_CARDS, PHASE_CONTENT, SOURCE_LINKS } from '../content/content';
+import { ASSET_CREDITS, CULTURE_CARDS, PHASE_CONTENT, SOURCE_LINKS } from '../content/content';
 import type { GamePhase, GameSnapshot } from '../core/game-state';
 
 export interface UIActions {
@@ -140,9 +140,12 @@ export class UIController {
     const seconds = snapshot.elapsedSeconds ?? 0;
     const minutes = Math.floor(seconds / 60);
     const remainder = String(seconds % 60).padStart(2, '0');
-    const score = Math.max(0, Math.min(100, snapshot.score));
+    const score = Math.round(Math.max(0, Math.min(100, snapshot.score)));
     const facts = CULTURE_CARDS.map((fact, index) => `<li class="culture-card"><span>0${index + 1}</span><p>${fact}</p></li>`).join('');
     const sources = SOURCE_LINKS.map(({ label, url }) => `<li><a href="${url}" target="_blank" rel="noreferrer">${label}</a></li>`).join('');
+    const credits = ASSET_CREDITS.map(({ title, creator, sourceUrl, licenseLabel, licenseUrl }) =>
+      `<li><a href="${sourceUrl}" target="_blank" rel="noreferrer">${title}</a> · ${creator} · <a href="${licenseUrl}" target="_blank" rel="noreferrer">${licenseLabel}</a></li>`
+    ).join('');
     this.root.innerHTML = `
       <section class="result-screen">
         <article class="result-card" aria-label="可截图保存的雕刻成果卡">
@@ -156,7 +159,7 @@ export class UIController {
         <nav class="result-actions" aria-label="完成后操作">
           <button class="primary-action" type="button" data-action="reset">再雕一次</button>
           <a href="https://www.ihchina.cn/project_details/14011.html" target="_blank" rel="noreferrer">了解曲阳石雕</a>
-          <details><summary>资料来源</summary><ul>${sources}</ul></details>
+          <details><summary>资料来源与素材署名</summary><ul>${sources}${credits}</ul></details>
         </nav>
       </section>`;
   }

@@ -10,6 +10,9 @@ function createDeps(restored: ReturnType<typeof import('../../src/core/game-stat
       setPaused: vi.fn(),
       setQuality: vi.fn(),
       focusRegion: vi.fn(),
+      cycleAngle: vi.fn(),
+      setToolPhase: vi.fn(),
+      positionTool: vi.fn(),
       applyCameraGesture: vi.fn(),
       raycast: vi.fn(() => ({ uv: { x: 0.9, y: 0.9 }, point: { x: 1, y: 2, z: 3 } })),
       sculpture: { setPhase: vi.fn(), reset: vi.fn() },
@@ -149,6 +152,31 @@ describe('App orchestration', () => {
     }));
     expect(deps.ui.showCultureCards).toHaveBeenCalledOnce();
   });
+
+  it('preserves fractional score across realistic small coverage stamps', () => {
+    const deps = createDeps();
+    const app = new App(deps);
+    app.start();
+
+    for (let index = 1; index <= 12; index += 1) app.setProgress(index / 1024);
+
+    expect(app.state.score).toBeGreaterThan(0);
+    expect(app.state.score).toBeCloseTo((12 / 1024) * 100 / 6);
+  });
+
+  it('cycles scene angles and moves the active tool to carving hits', () => {
+    const deps = createDeps();
+    const app = new App(deps);
+    app.start();
+
+    app.changeAngle();
+    app.changeAngle();
+    app.handleGesture({ type: 'carve-start', id: 1, x: 100, y: 120 });
+
+    expect(deps.scene.cycleAngle).toHaveBeenCalledTimes(2);
+    expect(deps.scene.positionTool).toHaveBeenCalledWith({ x: 1, y: 2, z: 3 });
+    expect(deps.scene.setToolPhase).toHaveBeenCalledWith('tutorial');
+  });
 });
 
 describe('UIController', () => {
@@ -184,6 +212,16 @@ describe('UIController', () => {
     expect(document.body.textContent).toContain('再雕一次');
     expect(document.body.textContent).toContain('了解曲阳石雕');
     expect(document.body.textContent).toContain('资料来源');
+    expect(document.body.textContent).toContain('Chinese guardian lion');
+    expect(document.body.textContent).toContain('rvscanners');
+    expect(document.querySelector('a[href="https://sketchfab.com/3d-models/chinese-guardian-lion-afdb632cc23f4c0c9bbaa1100010039f"]')).not.toBeNull();
+    expect(document.querySelector('a[href="https://creativecommons.org/licenses/by/4.0/"]')).not.toBeNull();
+  });
+
+  it('rounds fractional score only when rendering the result', () => {
+    const ui = new UIController(document.querySelector('#interface')!, {});
+    ui.render({ phase: 'result', phaseProgress: 0, score: 12.6, paused: false });
+    expect(document.querySelector('.result-card')?.textContent).toContain('13');
   });
 
   it('renders restored sound and vibration preferences in the HUD', () => {
