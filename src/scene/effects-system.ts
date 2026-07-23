@@ -198,6 +198,9 @@ export class EffectsSystem {
       const mesh = new THREE.Mesh(geometry, material);
       mesh.visible = false;
       mesh.frustumCulled = false;
+      mesh.renderOrder = 1000;
+      material.depthTest = false;
+      material.depthWrite = false;
       this.root.add(mesh);
       pool.push({ mesh, velocity: new THREE.Vector3(), remaining: 0 });
     }

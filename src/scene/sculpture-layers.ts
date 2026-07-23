@@ -169,7 +169,7 @@ export function createBlockBlank(
 
   const retainedCells = [...filled].map((key) => key.split(':').map(Number) as [number, number, number]);
   const cellSize = new THREE.Vector3(size.x / counts.x, size.y / counts.y, size.z / counts.z);
-  const geometry = new THREE.BoxGeometry(cellSize.x * 0.96, cellSize.y * 0.96, cellSize.z * 0.96);
+  const geometry = new THREE.BoxGeometry(cellSize.x, cellSize.y, cellSize.z);
   const material = new THREE.MeshStandardMaterial({ color: 0x948a78, roughness: 1, metalness: 0 });
   const root = new THREE.Group();
   root.name = 'block_blank';

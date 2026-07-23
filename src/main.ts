@@ -2,7 +2,6 @@ import './styles.css';
 
 import { App } from './app';
 import { AudioSystem } from './audio/audio-system';
-import { clearProgress, loadProgress, saveProgress } from './core/persistence';
 import { GestureInterpreter } from './input/gesture-interpreter';
 import { QualityController, chooseInitialQuality } from './performance/quality-controller';
 import { AssetLoadError, SceneManager } from './scene/scene-manager';
@@ -59,7 +58,6 @@ if (!supportsWebGL()) {
     ui,
     audio,
     quality,
-    persistence: { save: saveProgress, load: loadProgress, clear: clearProgress },
   });
 
   const gestures = new GestureInterpreter();

@@ -125,7 +125,7 @@ class ThreeSculptureAdapter implements SculptureAdapter {
     };
     this.applyBlankState(state);
     const shaping = state.embryoVisibility.some((value) => value > 0);
-    this.setLayerSections('coarse_lion', state.coarseReveal, shaping ? 'bottom' : 'top');
+    this.setLayerSections('coarse_lion', state.coarseReveal, shaping ? 'bottom' : 'top', state.coarseRevealMode);
     this.setLayerSections('fine_lion', state.fineReveal, 'bottom');
     const fine = this.root.getObjectByName('fine_lion');
     fine?.traverse((object) => {
@@ -202,11 +202,19 @@ class ThreeSculptureAdapter implements SculptureAdapter {
     name: 'coarse_lion' | 'fine_lion',
     sections: [number, number, number],
     direction: 'bottom' | 'top',
+    revealMode: 'y' | 'distance' = 'y',
   ): void {
     const layer = this.root.getObjectByName(name);
     if (!layer) return;
     layer.visible = sections.some((value) => value > 0);
     const bounds = this.canonicalBounds ?? new THREE.Box3().setFromObject(layer);
+    const center = bounds.getCenter(new THREE.Vector3());
+    const halfExtent = new THREE.Vector3(
+      (bounds.max.x - bounds.min.x) / 2,
+      (bounds.max.y - bounds.min.y) / 2,
+      (bounds.max.z - bounds.min.z) / 2,
+    );
+    const maxRadius = Math.max(halfExtent.x, halfExtent.z);
     layer.traverse((object) => {
       if (!(object instanceof THREE.Mesh)) return;
       const materials = Array.isArray(object.material) ? object.material : [object.material];
@@ -214,12 +222,14 @@ class ThreeSculptureAdapter implements SculptureAdapter {
         if (!(material instanceof THREE.MeshStandardMaterial)) return;
         material.userData.layerSectionValues = [...sections];
         material.userData.layerSectionDirection = direction;
+        material.userData.layerRevealMode = revealMode;
         const uniforms = material.userData.layerSectionUniforms;
         if (uniforms) {
           uniforms.uLayerSec0.value = sections[0];
           uniforms.uLayerSec1.value = sections[1];
           uniforms.uLayerSec2.value = sections[2];
           uniforms.uLayerDirection.value = direction === 'bottom' ? 1 : -1;
+          uniforms.uLayerRevealMode.value = revealMode === 'distance' ? 1 : 0;
         }
         if (material.userData.layerSectionShaderInjected) return;
         material.onBeforeCompile = (shader) => {
@@ -230,9 +240,12 @@ class ThreeSculptureAdapter implements SculptureAdapter {
           shader.uniforms.uLayerSec1 = { value: values[1] };
           shader.uniforms.uLayerSec2 = { value: values[2] };
           shader.uniforms.uLayerDirection = { value: material.userData.layerSectionDirection === 'bottom' ? 1 : -1 };
+          shader.uniforms.uLayerRevealMode = { value: material.userData.layerRevealMode === 'distance' ? 1 : 0 };
+          shader.uniforms.uLayerCenterXZ = { value: new THREE.Vector2(center.x, center.z) };
+          shader.uniforms.uLayerMaxRadius = { value: maxRadius };
           shader.vertexShader = shader.vertexShader
-            .replace('#include <common>', '#include <common>\nvarying float vLayerWorldY;')
-            .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLayerWorldY = (modelMatrix * vec4(transformed, 1.0)).y;');
+            .replace('#include <common>', '#include <common>\nvarying float vLayerWorldY;\nvarying vec3 vLayerWorldPos;')
+            .replace('#include <begin_vertex>', '#include <begin_vertex>\nvec4 layerWorldPos4 = modelMatrix * vec4(transformed, 1.0);\nvLayerWorldY = layerWorldPos4.y;\nvLayerWorldPos = layerWorldPos4.xyz;');
           shader.fragmentShader = shader.fragmentShader
             .replace('#include <common>', [
               '#include <common>',
@@ -242,7 +255,11 @@ class ThreeSculptureAdapter implements SculptureAdapter {
               'uniform float uLayerSec1;',
               'uniform float uLayerSec2;',
               'uniform float uLayerDirection;',
+              'uniform float uLayerRevealMode;',
+              'uniform vec2 uLayerCenterXZ;',
+              'uniform float uLayerMaxRadius;',
               'varying float vLayerWorldY;',
+              'varying vec3 vLayerWorldPos;',
             ].join('\n'))
             .replace('#include <clipping_planes_fragment>', [
               '#include <clipping_planes_fragment>',
@@ -251,7 +268,14 @@ class ThreeSculptureAdapter implements SculptureAdapter {
               'float layerScaled = layerY * 3.0;',
               'float layerLocal = fract(layerScaled);',
               'float layerValue = layerScaled >= 2.0 ? uLayerSec0 : (layerScaled >= 1.0 ? uLayerSec1 : uLayerSec2);',
-              'bool layerVisible = uLayerDirection > 0.0 ? layerLocal <= layerValue : layerLocal >= (1.0 - layerValue);',
+              'bool layerVisible;',
+              'if (uLayerRevealMode > 0.5) {',
+              '  float dist = length(vLayerWorldPos.xz - uLayerCenterXZ);',
+              '  float normDist = clamp(dist / max(0.0001, uLayerMaxRadius), 0.0, 1.0);',
+              '  layerVisible = normDist <= layerValue;',
+              '} else {',
+              '  layerVisible = uLayerDirection > 0.0 ? layerLocal <= layerValue : layerLocal >= (1.0 - layerValue);',
+              '}',
               'if (!layerVisible) discard;',
             ].join('\n'));
           material.userData.layerSectionUniforms = {
@@ -259,6 +283,7 @@ class ThreeSculptureAdapter implements SculptureAdapter {
             uLayerSec1: shader.uniforms.uLayerSec1,
             uLayerSec2: shader.uniforms.uLayerSec2,
             uLayerDirection: shader.uniforms.uLayerDirection,
+            uLayerRevealMode: shader.uniforms.uLayerRevealMode,
           };
         };
         material.userData.layerSectionShaderInjected = true;
@@ -300,6 +325,8 @@ export class SceneManager {
   private angleIndex = -1;
   private readonly raycastNdc = new THREE.Vector2();
   private readonly coverageUv = new THREE.Vector2();
+  private readonly toolPosition = new THREE.Vector3();
+  private readonly toolOffset = new THREE.Vector3();
   private readonly projectionBox = new THREE.Box3();
   private readonly projectionPoint = new THREE.Vector3();
   private readonly projectionBounds = new Map<LionRegion, {
@@ -383,6 +410,15 @@ export class SceneManager {
       tools.scene.scale.setScalar(0.55);
       this.toolRoot = tools.scene;
       this.toolRoot.visible = false;
+      this.toolRoot.traverse((object) => {
+        if (!(object instanceof THREE.Mesh)) return;
+        object.renderOrder = 1000;
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        materials.forEach((material) => {
+          material.depthTest = false;
+          material.depthWrite = false;
+        });
+      });
       this.scene.add(this.toolRoot);
       this.effects.setToolVisual(this.toolRoot);
       this.setToolPhase(this.toolPhase);
@@ -450,7 +486,9 @@ export class SceneManager {
   positionTool(point: { x: number; y: number; z: number }): void {
     if (!this.toolRoot) return;
     this.toolRoot.visible = true;
-    this.toolRoot.position.set(point.x, point.y, point.z);
+    this.toolPosition.set(point.x, point.y, point.z);
+    this.toolOffset.copy(this.camera.position).sub(this.toolPosition).normalize().multiplyScalar(0.38);
+    this.toolRoot.position.copy(this.toolPosition).add(this.toolOffset);
     this.toolRoot.rotation.set(-0.35, 0, -0.55);
     this.effects.setToolVisual(this.toolRoot);
   }

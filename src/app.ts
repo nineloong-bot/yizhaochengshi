@@ -52,12 +52,6 @@ interface AppAudio {
   setVibrationEnabled?(enabled: boolean): void;
 }
 
-interface AppPersistence {
-  save(snapshot: GameSnapshot): void;
-  load(): GameSnapshot | null;
-  clear(): void;
-}
-
 interface AppQuality {
   readonly tier: 'low' | 'medium' | 'high';
   sample(framesPerSecond: number, carvingActive?: boolean): 'low' | 'medium' | 'high';
@@ -68,7 +62,6 @@ export interface AppDependencies {
   ui: AppUI;
   audio?: AppAudio;
   quality: AppQuality;
-  persistence: AppPersistence;
   now?: () => number;
 }
 
@@ -81,8 +74,7 @@ export class App {
 
   constructor(private readonly dependencies: AppDependencies) {
     this.qualityTier = dependencies.quality.tier;
-    this.snapshot = dependencies.persistence.load() ?? createInitialSnapshot();
-    if (this.snapshot.phase !== 'intro') this.startedAt = this.now();
+    this.snapshot = createInitialSnapshot();
     this.synchronize();
   }
 
@@ -122,7 +114,6 @@ export class App {
   completeCurrentPhase(): void {
     if (this.snapshot.paused || this.snapshot.phase === 'intro' || this.snapshot.phase === 'result') return;
     this.snapshot = transition(this.snapshot, { type: 'COMPLETE_PHASE' });
-    this.dependencies.persistence.save(this.snapshot);
     // Update scene to show completed state (progress=1) before intermission
     this.dependencies.scene.sculpture.setPhase(this.snapshot.phase, 1, [1, 1, 1]);
     this.dependencies.scene.setToolPhase?.(this.snapshot.phase);
@@ -134,7 +125,6 @@ export class App {
   advanceIntermission(): void {
     if (!this.snapshot.intermission) return;
     this.snapshot = transition(this.snapshot, { type: 'ADVANCE_INTERMISSION' });
-    this.dependencies.persistence.save(this.snapshot);
     this.synchronize();
     if (this.snapshot.phase === 'result') this.dependencies.ui.showCultureCards?.();
   }
@@ -206,7 +196,6 @@ export class App {
     if (this.destroyed) return;
     this.snapshot = transition(this.snapshot, { type: 'RESET' });
     this.startedAt = undefined;
-    this.dependencies.persistence.clear();
     this.dependencies.scene.sculpture.reset();
     this.dependencies.scene.effects?.reset();
     this.dependencies.scene.setPaused(false);

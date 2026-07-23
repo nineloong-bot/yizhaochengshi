@@ -23,6 +23,7 @@ export interface SculptureLayerState {
   coarseReveal: [number, number, number];
   fineReveal: [number, number, number];
   coarseBlockiness: number;
+  coarseRevealMode: 'y' | 'distance';
   polish: number;
   finish: number;
   guideSections: [boolean, boolean, boolean];
@@ -47,6 +48,7 @@ export function layerStateForPhase(
       coarseReveal: ZERO_SECTIONS(),
       fineReveal: ZERO_SECTIONS(),
       coarseBlockiness: 1,
+      coarseRevealMode: 'y',
       polish: 0,
       finish: 0,
       guideSections: phase === 'tutorial' ? [true, false, false] : [false, false, false],
@@ -56,9 +58,10 @@ export function layerStateForPhase(
     return {
       blankRetention: inverse,
       embryoVisibility: FULL_SECTIONS(),
-      coarseReveal: ZERO_SECTIONS(),
+      coarseReveal: sections,
       fineReveal: ZERO_SECTIONS(),
       coarseBlockiness: 1,
+      coarseRevealMode: 'distance',
       polish: 0,
       finish: 0,
       guideSections: incomplete,
@@ -68,9 +71,10 @@ export function layerStateForPhase(
     return {
       blankRetention: ZERO_SECTIONS(),
       embryoVisibility: inverse,
-      coarseReveal: sections,
+      coarseReveal: FULL_SECTIONS(),
       fineReveal: ZERO_SECTIONS(),
       coarseBlockiness: 1,
+      coarseRevealMode: 'y',
       polish: 0,
       finish: 0,
       guideSections: incomplete,
@@ -83,6 +87,7 @@ export function layerStateForPhase(
       coarseReveal: inverse,
       fineReveal: sections,
       coarseBlockiness: 1,
+      coarseRevealMode: 'y',
       polish: 0,
       finish: 0,
       guideSections: incomplete,
@@ -98,6 +103,7 @@ export function layerStateForPhase(
     coarseReveal: ZERO_SECTIONS(),
     fineReveal: fineVisible,
     coarseBlockiness: 1,
+    coarseRevealMode: 'y',
     polish: phase === 'polishing' ? clamp01(progress) : ['finishing', 'result'].includes(phase) ? 1 : 0,
     finish: phase === 'finishing' ? clamp01(progress) : phase === 'result' ? 1 : 0,
     guideSections: [false, false, false],

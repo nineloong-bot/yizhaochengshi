@@ -16,7 +16,7 @@ const ALL_REGIONS: LionRegion[] = ['lion_head', 'lion_mane', 'lion_chest', 'lion
 
 export const CARVING_PHASE_CONFIG: Record<CarvingGamePhase, CarvingPhaseConfig> = {
   tutorial: {
-    regions: ['lion_head', 'lion_mane'], sectionMode: 'single', threshold: 0.25,
+    regions: [...ALL_REGIONS], sectionMode: 'single', threshold: 0.5,
     toolLabel: '锤子·粗錾', toolKind: 'chisel', audio: 'hit',
   },
   roughing: {

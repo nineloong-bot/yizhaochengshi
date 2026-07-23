@@ -2,9 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from '../../src/app';
 import type { QualityTier } from '../../src/scene/scene-manager';
+import type { LionRegion } from '../../src/scene/sculpture-system';
 import { UIController } from '../../src/ui/ui-controller';
 
-function createDeps(restored: ReturnType<typeof import('../../src/core/game-state').createInitialSnapshot> | null = null) {
+function createDeps() {
   return {
     scene: {
       setPaused: vi.fn(),
@@ -17,7 +18,10 @@ function createDeps(restored: ReturnType<typeof import('../../src/core/game-stat
       hideTool: vi.fn(),
       getModelBounds: vi.fn(() => ({ minY: 0, maxY: 2.8 })),
       applyCameraGesture: vi.fn(),
-      raycast: vi.fn(() => ({ uv: { x: 0.9, y: 0.9 }, point: { x: 1, y: 2, z: 3 } })),
+      raycast: vi.fn((_x: number, _y: number, _region: LionRegion): {
+        uv: { x: number; y: number };
+        point: { x: number; y: number; z: number };
+      } | undefined => ({ uv: { x: 0.9, y: 0.9 }, point: { x: 1, y: 2, z: 3 } })),
       sculpture: { setPhase: vi.fn(), reset: vi.fn() },
       effects: { impact: vi.fn(), dust: vi.fn(), dropBlock: vi.fn(), reset: vi.fn(), setQuality: vi.fn() },
     },
@@ -30,11 +34,31 @@ function createDeps(restored: ReturnType<typeof import('../../src/core/game-stat
       tier: 'high' as QualityTier,
       sample: vi.fn((_framesPerSecond: number, _carvingActive?: boolean): QualityTier => 'high'),
     },
-    persistence: { save: vi.fn(), load: vi.fn(() => restored), clear: vi.fn() },
   };
 }
 
 describe('App orchestration', () => {
+  it('always opens at the intro without a stored-progress dependency', () => {
+    const app = new App(createDeps());
+
+    expect(app.state).toMatchObject({ phase: 'intro', phaseProgress: 0, sectionProgress: [0, 0, 0] });
+  });
+
+  it('lets the tutorial gain progress from every visible part of the sculpture', () => {
+    const deps = createDeps();
+    deps.scene.raycast.mockImplementation((_x, _y, region) => (
+      region === 'lion_paws'
+        ? { uv: { x: 0.5, y: 0.5 }, point: { x: 0, y: 0.4, z: 1 } }
+        : undefined
+    ));
+    const app = new App(deps);
+    app.start();
+
+    app.handleGesture({ type: 'carve-start', id: 1, x: 100, y: 120 });
+
+    expect(app.state.phaseProgress).toBeGreaterThan(0);
+  });
+
   it('completes a region once, enters intermission, then advances to next phase', () => {
     vi.useFakeTimers();
     const deps = createDeps();
@@ -43,7 +67,6 @@ describe('App orchestration', () => {
     app.start();
     app.completeCurrentPhase();
 
-    expect(deps.persistence.save).toHaveBeenCalledOnce();
     expect(app.state.intermission).toBe('tutorial');
     // Scene updated to completed state immediately
     expect(deps.scene.sculpture.setPhase).toHaveBeenLastCalledWith('tutorial', 1, [1, 1, 1]);
@@ -74,14 +97,13 @@ describe('App orchestration', () => {
     expect(deps.audio.setPaused).toHaveBeenNthCalledWith(2, false);
   });
 
-  it('reset clears persisted progress and restores sculpture and effects', () => {
+  it('reset restores sculpture and effects', () => {
     const deps = createDeps();
     const app = new App(deps);
     app.start();
 
     app.reset();
 
-    expect(deps.persistence.clear).toHaveBeenCalledOnce();
     expect(deps.scene.sculpture.reset).toHaveBeenCalledOnce();
     expect(deps.scene.effects.reset).toHaveBeenCalledOnce();
     expect(deps.ui.render).toHaveBeenLastCalledWith(expect.objectContaining({ phase: 'intro' }));
@@ -108,17 +130,7 @@ describe('App orchestration', () => {
 
     app.setSectionProgress(0, 0.175);
 
-    expect(app.state.phaseProgress).toBeCloseTo(0.7);
-  });
-
-  it('keeps restored coverage at 50 percent after refresh and the next carve sample', () => {
-    const deps = createDeps({ phase: 'shaping', phaseProgress: 0.5, sectionProgress: [0.5, 0.5, 0.5], score: 21, paused: false, intermission: null });
-    const app = new App(deps);
-
-    app.refresh();
-    app.handleGesture({ type: 'carve-start', id: 1, x: 100, y: 120 });
-
-    expect(app.state.phaseProgress).toBeGreaterThanOrEqual(0.5);
+    expect(app.state.phaseProgress).toBeCloseTo(0.35);
   });
 
   it('keeps live pre-load progress when scene mounting triggers refresh', () => {
@@ -183,7 +195,6 @@ describe('App orchestration', () => {
     app.advanceIntermission();
 
     expect(app.state).toMatchObject({ phase: 'result', score: 100 });
-    expect(deps.persistence.save).toHaveBeenCalledTimes(12);
     expect(deps.ui.render).toHaveBeenLastCalledWith(expect.objectContaining({
       phase: 'result', score: 100, elapsedSeconds: 125,
     }));

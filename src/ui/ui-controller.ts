@@ -115,7 +115,7 @@ export class UIController {
           <span class="eyebrow">曲阳·汉白玉雕刻体验</span>
           <p class="edition">EXHIBIT 01 / 由石成艺</p>
           <h1 id="intro-title">石中藏形<br><em>等你唤醒</em></h1>
-          <p class="intro-note">2–3 分钟·无需登录·进度保存在本机</p>
+          <p class="intro-note">2–3 分钟·无需登录·每次都是一次新雕刻</p>
         </div>
         <div class="intro-action">
           <p data-loading style="--load-progress:${this.loadProgress}%">正在唤醒石狮·${this.loadProgress}%</p>

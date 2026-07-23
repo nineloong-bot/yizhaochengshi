@@ -164,13 +164,13 @@ describe('loaded visual integration', () => {
 
     manager.sculpture.setPhase('roughing', 1, [1, 1, 1]);
     expect(manager.getLayerDebugState()).toMatchObject({
-      visibleRemovableBlocks: 0, coarseVisible: false, fineVisible: false,
+      visibleRemovableBlocks: 0, coarseVisible: true, fineVisible: false,
     });
 
     manager.sculpture.setPhase('shaping', 1 / 3, [1, 0, 0]);
     expect(manager.getLayerDebugState()).toMatchObject({
       coarseVisible: true, fineVisible: false,
-      coarseSections: [1, 0, 0],
+      coarseSections: [1, 1, 1],
     });
 
     manager.sculpture.setPhase('detailing', 1 / 3, [1, 0, 0]);
@@ -299,12 +299,13 @@ describe('loaded visual integration', () => {
   });
 
   it('switches loaded tools, moves them to hits, and recoils the actual tool visual', async () => {
-    const toolNodes = new Map<string, THREE.Group>();
+    const toolNodes = new Map<string, THREE.Mesh>();
     const loadModel = vi.fn(async (url: string) => {
       const root = new THREE.Group();
       if (url.includes('carving-tools')) {
         for (const name of ['chisel', 'hammer', 'polishing_stone']) {
-          const node = new THREE.Group(); node.name = name; root.add(node); toolNodes.set(name, node);
+          const node = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+          node.name = name; root.add(node); toolNodes.set(name, node);
         }
       } else root.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()));
       return { scene: root } as GLTF;
@@ -318,10 +319,14 @@ describe('loaded visual integration', () => {
     expect(toolNodes.get('hammer')?.visible).toBe(true);
     expect(toolNodes.get('polishing_stone')?.visible).toBe(false);
     manager.positionTool({ x: 1, y: 2, z: 3 });
-    expect(toolNodes.get('chisel')?.parent?.position.toArray()).toEqual([1, 2, 3]);
+    expect(toolNodes.get('chisel')?.parent?.position.z).toBeGreaterThan(3);
+    expect(toolNodes.get('chisel')?.renderOrder).toBeGreaterThan(0);
+    expect((toolNodes.get('chisel')?.material as THREE.Material).depthTest).toBe(false);
+    expect((toolNodes.get('chisel')?.material as THREE.Material).depthWrite).toBe(false);
+    const positionedZ = toolNodes.get('chisel')!.parent!.position.z;
     manager.effects.impact({ x: 1, y: 2, z: 3 });
     manager.effects.update(0.025);
-    expect(toolNodes.get('chisel')?.parent?.position.z).not.toBe(3);
+    expect(toolNodes.get('chisel')?.parent?.position.z).not.toBe(positionedZ);
 
     manager.setToolPhase('polishing');
     expect(toolNodes.get('chisel')?.visible).toBe(false);
