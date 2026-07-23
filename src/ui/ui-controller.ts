@@ -125,6 +125,24 @@ export class UIController {
           <h1 id="intro-title">石中藏形<br><em>等你唤醒</em></h1>
           <p class="intro-note">2–3 分钟·无需登录·每次都是一次新雕刻</p>
         </div>
+        <div class="intro-guide">
+          <p class="intro-guide__heading">操作方式</p>
+          <dl class="intro-guide__gestures">
+            <div><dt>单指滑动</dt><dd>雕刻 / 旋转石狮</dd></div>
+            <div><dt>双指捏合</dt><dd>缩放视角</dd></div>
+            <div><dt>双指拖动</dt><dd>平移视角</dd></div>
+            <div><dt>双击屏幕</dt><dd>换个角度</dd></div>
+          </dl>
+          <p class="intro-guide__heading">六道工序</p>
+          <ol class="intro-guide__phases">
+            <li><span>试凿</span>熟悉錾子</li>
+            <li><span>剥荒</span>去大块余料</li>
+            <li><span>定型</span>雕头部与胸部</li>
+            <li><span>雕琢</span>刻鬃毛五官</li>
+            <li><span>磨光</span>圆周擦拭表面</li>
+            <li><span>打亮</span>轻扫完成作品</li>
+          </ol>
+        </div>
         <div class="intro-action">
           <p data-loading style="--load-progress:${this.loadProgress}%">正在唤醒石狮·${this.loadProgress}%</p>
           <button class="primary-action" type="button" data-action="start"><span>开始雕刻</span><b aria-hidden="true">↗</b></button>
