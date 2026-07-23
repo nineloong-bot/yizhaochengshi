@@ -164,7 +164,7 @@ describe('loaded visual integration', () => {
 
     manager.sculpture.setPhase('roughing', 1, [1, 1, 1]);
     expect(manager.getLayerDebugState()).toMatchObject({
-      visibleRemovableBlocks: 0, coarseVisible: true, fineVisible: false,
+      visibleRemovableBlocks: 0, coarseVisible: false, fineVisible: false,
     });
 
     manager.sculpture.setPhase('shaping', 1 / 3, [1, 0, 0]);

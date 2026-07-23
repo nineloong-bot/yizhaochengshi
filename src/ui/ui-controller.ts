@@ -10,6 +10,7 @@ export interface UIActions {
   onVibrationChange?: (enabled: boolean) => void;
   onInteractionModeChange?: (mode: 'carve' | 'rotate') => void;
   onAdvanceIntermission?: () => void;
+  onViewWork?: () => void;
 }
 
 export interface UIPreferences {
@@ -67,6 +68,13 @@ export class UIController {
 
   showCultureCards(): void {
     document.querySelector('.culture-cards')?.classList.add('is-revealed');
+  }
+
+  renderViewWork(): void {
+    this.root.innerHTML = `
+      <section class="view-work-overlay">
+        <button class="primary-action" type="button" data-action="reset">再雕一次</button>
+      </section>`;
   }
 
   setLoading(progress: number): void {
@@ -176,7 +184,8 @@ export class UIController {
         </article>
         <ol class="culture-cards is-revealed">${facts}</ol>
         <nav class="result-actions" aria-label="完成后操作">
-          <button class="primary-action" type="button" data-action="reset">再雕一次</button>
+          <button class="primary-action" type="button" data-action="view-work">查看作品</button>
+          <button class="secondary-action" type="button" data-action="reset">再雕一次</button>
           <a href="https://www.ihchina.cn/project_details/14011.html" target="_blank" rel="noreferrer">了解曲阳石雕</a>
           <details><summary>资料来源与素材署名</summary><ul>${sources}${credits}</ul></details>
         </nav>
@@ -208,6 +217,7 @@ export class UIController {
       if (this.current) this.renderHud(this.current);
     }
     if (action === 'advance') this.actions.onAdvanceIntermission?.();
+    if (action === 'view-work') this.actions.onViewWork?.();
   };
 
   private handleChange = (event: Event): void => {

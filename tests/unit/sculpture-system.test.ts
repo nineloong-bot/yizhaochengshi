@@ -14,7 +14,7 @@ describe('SculptureSystem', () => {
     expect(layerStateForPhase('roughing', 1, [1, 1, 1])).toMatchObject({
       blankRetention: [0, 0, 0],
       embryoVisibility: [1, 1, 1],
-      coarseReveal: [1, 1, 1],
+      coarseReveal: [0, 0, 0],
       fineReveal: [0, 0, 0],
     });
   });

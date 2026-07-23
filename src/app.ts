@@ -63,6 +63,7 @@ export interface AppDependencies {
   audio?: AppAudio;
   quality: AppQuality;
   now?: () => number;
+  onInteractionModeChange?: (mode: 'carve' | 'rotate') => void;
 }
 
 export class App {
@@ -70,6 +71,7 @@ export class App {
   private controller?: CarvingController;
   private startedAt?: number;
   private destroyed = false;
+  private viewingWork = false;
   private qualityTier: 'low' | 'medium' | 'high';
 
   constructor(private readonly dependencies: AppDependencies) {
@@ -136,7 +138,18 @@ export class App {
   }
 
   handleGesture(event: GestureEvent): void {
-    if (this.snapshot.paused || this.snapshot.intermission || this.snapshot.phase === 'intro' || this.snapshot.phase === 'result') return;
+    if (this.snapshot.paused || this.snapshot.intermission || this.snapshot.phase === 'intro') return;
+    if (this.viewingWork) {
+      if (event.type === 'rotate') {
+        this.dependencies.scene.applyCameraGesture({ deltaX: event.deltaX, deltaY: event.deltaY });
+      } else if (event.type === 'pinch') {
+        this.dependencies.scene.applyCameraGesture({ scale: event.scale });
+      } else if (event.type === 'pan') {
+        this.dependencies.scene.applyCameraGesture({ panX: event.deltaX, panY: event.deltaY });
+      }
+      return;
+    }
+    if (this.snapshot.phase === 'result') return;
     this.dependencies.ui.notifyInteraction?.();
     const config = phaseConfig(this.snapshot.phase);
     const regions = config?.regions;
@@ -194,6 +207,7 @@ export class App {
 
   reset(): void {
     if (this.destroyed) return;
+    this.viewingWork = false;
     this.snapshot = transition(this.snapshot, { type: 'RESET' });
     this.startedAt = undefined;
     this.dependencies.scene.sculpture.reset();
@@ -233,6 +247,14 @@ export class App {
     } else {
       this.synchronize();
     }
+  }
+
+  viewWork(): void {
+    if (this.destroyed || this.snapshot.phase !== 'result') return;
+    this.viewingWork = true;
+    this.dependencies.scene.hideTool?.();
+    this.dependencies.ui.renderViewWork?.();
+    this.dependencies.onInteractionModeChange?.('rotate');
   }
 
   destroy(): void {

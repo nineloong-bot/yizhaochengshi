@@ -102,7 +102,7 @@ export async function loadAssetWithRetry<T>(
 
 class ThreeSculptureAdapter implements SculptureAdapter {
   private readonly roughColor = new THREE.Color(0xb4aa97);
-  private readonly polishedColor = new THREE.Color(0xf0eadc);
+  private readonly polishedColor = new THREE.Color(0xd6cfc0);
   private blockBlank?: BlockBlank;
   private canonicalBounds?: THREE.Box3;
   private lastLayerState?: SculptureLayerState;
@@ -133,8 +133,8 @@ class ThreeSculptureAdapter implements SculptureAdapter {
       const materials = Array.isArray(object.material) ? object.material : [object.material];
       materials.forEach((material) => {
         if (!(material instanceof THREE.MeshStandardMaterial)) return;
-        material.color.copy(this.roughColor).lerp(this.polishedColor, state.polish);
-        material.roughness = THREE.MathUtils.lerp(0.94, 0.12, state.polish);
+        material.color.copy(this.roughColor).lerp(this.polishedColor, state.finish);
+        material.roughness = THREE.MathUtils.lerp(0.94, 0.12, Math.max(state.polish, state.finish));
         material.emissive.setRGB(0.08 * state.finish, 0.06 * state.finish, 0.025 * state.finish);
       });
     });

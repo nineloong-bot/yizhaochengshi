@@ -58,7 +58,7 @@ export function layerStateForPhase(
     return {
       blankRetention: inverse,
       embryoVisibility: FULL_SECTIONS(),
-      coarseReveal: sections,
+      coarseReveal: ZERO_SECTIONS(),
       fineReveal: ZERO_SECTIONS(),
       coarseBlockiness: 1,
       coarseRevealMode: 'distance',

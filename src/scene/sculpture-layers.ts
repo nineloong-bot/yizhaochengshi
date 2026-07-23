@@ -24,21 +24,71 @@ function replaceMaterials(root: THREE.Object3D, coarse: boolean): void {
   });
 }
 
-const DECIMATE_RATIO = 0.15;
+const DECIMATE_RATIO = 0.05;
+
+function cleanGeometry(src: THREE.BufferGeometry): THREE.BufferGeometry {
+  let geo = src.index ? src.toNonIndexed() : src.clone();
+  geo.computeVertexNormals();
+  const pos = geo.getAttribute('position');
+  const indexData: number[] = [];
+  for (let i = 0; i < pos.count; i += 3) {
+    const ax = pos.getX(i), ay = pos.getY(i), az = pos.getZ(i);
+    const bx = pos.getX(i + 1), by = pos.getY(i + 1), bz = pos.getZ(i + 1);
+    const cx = pos.getX(i + 2), cy = pos.getY(i + 2), cz = pos.getZ(i + 2);
+    const area = Math.abs(
+      (bx - ax) * (cy - ay) - (cx - ax) * (by - ay)
+    + (by - ay) * (cz - az) - (cy - ay) * (bz - az)
+    + (bz - az) * (cx - ax) - (cz - az) * (bx - ax)) * 0.5;
+    if (area < 1e-10) continue;
+    indexData.push(i, i + 1, i + 2);
+  }
+  geo.setIndex(indexData);
+  return geo;
+}
+
+function fixNormals(geo: THREE.BufferGeometry): void {
+  const pos = geo.getAttribute('position');
+  const idx = geo.index;
+  if (!idx) { geo.computeVertexNormals(); return; }
+  const normals = new Float32Array(pos.count * 3);
+  const cb = new THREE.Vector3(), ab = new THREE.Vector3();
+  for (let i = 0; i < idx.count; i += 3) {
+    const ia = idx.getX(i), ib = idx.getX(i + 1), ic = idx.getX(i + 2);
+    const ax = pos.getX(ia), ay = pos.getY(ia), az = pos.getZ(ia);
+    const bx = pos.getX(ib), by = pos.getY(ib), bz = pos.getZ(ib);
+    const cx = pos.getX(ic), cy = pos.getY(ic), cz = pos.getZ(ic);
+    cb.set(cx - bx, cy - by, cz - bz);
+    ab.set(ax - bx, ay - by, az - bz);
+    cb.cross(ab).normalize();
+    normals[ia * 3] += cb.x; normals[ia * 3 + 1] += cb.y; normals[ia * 3 + 2] += cb.z;
+    normals[ib * 3] += cb.x; normals[ib * 3 + 1] += cb.y; normals[ib * 3 + 2] += cb.z;
+    normals[ic * 3] += cb.x; normals[ic * 3 + 1] += cb.y; normals[ic * 3 + 2] += cb.z;
+  }
+  const v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i += 1) {
+    v.set(normals[i * 3], normals[i * 3 + 1], normals[i * 3 + 2]).normalize();
+    normals[i * 3] = v.x; normals[i * 3 + 1] = v.y; normals[i * 3 + 2] = v.z;
+  }
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+}
 
 function decimateGeometry(root: THREE.Object3D): void {
   const modifier = new SimplifyModifier();
   root.traverse((object) => {
     if (!(object instanceof THREE.Mesh)) return;
-    const geometry = object.geometry.toNonIndexed();
-    const triangleCount = geometry.index
-      ? geometry.index.count / 3
-      : geometry.getAttribute('position').count / 3;
-    const target = Math.max(4, Math.floor(triangleCount * DECIMATE_RATIO));
+    const geo = cleanGeometry(object.geometry);
+    const triCount = geo.index ? geo.index.count / 3 : geo.getAttribute('position').count / 3;
+    const target = Math.max(4, Math.floor(triCount * DECIMATE_RATIO));
     try {
-      object.geometry = modifier.modify(geometry, target);
-    } catch {
-      // Simplification may fail for degenerate geometry; keep original
+      const result = modifier.modify(geo, target);
+      fixNormals(result);
+      object.geometry = result;
+      object.material = new THREE.MeshStandardMaterial({
+        color: 0x948a78, roughness: 1, metalness: 0, flatShading: true, side: THREE.DoubleSide,
+      });
+      console.log(`[decimate] ${object.name}: ${triCount} → ${result.getAttribute('position').count / 3} tris`);
+    } catch (e) {
+      console.warn(`[decimate] failed on ${object.name}:`, e);
     }
   });
 }

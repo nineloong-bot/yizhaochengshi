@@ -605,6 +605,27 @@ a { color: var(--gilt-bright); }
   text-align: center;
 }
 
+.secondary-action {
+  display: grid;
+  min-height: 3.4rem;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  color: var(--stone);
+  background: transparent;
+  font-weight: 600;
+  letter-spacing: .06em;
+}
+
+.view-work-overlay {
+  position: fixed;
+  bottom: 1.5rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  width: min(calc(100% - 2rem), 20rem);
+}
+
 .result-actions > a {
   display: grid;
   min-height: 44px;

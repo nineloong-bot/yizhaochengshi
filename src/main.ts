@@ -51,6 +51,7 @@ if (!supportsWebGL()) {
     onVibrationChange: (enabled) => app.setVibrationEnabled(enabled),
     onInteractionModeChange: (mode) => gestures.setInteractionMode(mode),
     onAdvanceIntermission: () => app.advanceIntermission(),
+    onViewWork: () => app.viewWork(),
   }, { muted: audio.isMuted, vibrationEnabled: audio.isVibrationEnabled });
   scene = new SceneManager(initialQuality, (progress) => ui.setLoading(progress));
   app = new App({
@@ -58,6 +59,7 @@ if (!supportsWebGL()) {
     ui,
     audio,
     quality,
+    onInteractionModeChange: (mode) => gestures.setInteractionMode(mode),
   });
 
   const gestures = new GestureInterpreter();
