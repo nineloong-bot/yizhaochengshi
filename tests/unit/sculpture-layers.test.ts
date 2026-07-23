@@ -47,7 +47,10 @@ describe('canonical sculpture layers', () => {
       new THREE.Box3().setFromObject(fine).getCenter(new THREE.Vector3()),
       new THREE.Box3().setFromObject(coarse).getCenter(new THREE.Vector3()),
     );
-    expect(coarseMesh.geometry).toBe(fineMesh.geometry);
+    expect(coarseMesh.geometry).not.toBe(fineMesh.geometry);
+    expect(coarseMesh.geometry.getAttribute('position').count).toBeLessThan(
+      fineMesh.geometry.getAttribute('position').count,
+    );
     expect(coarseMesh.material).not.toBe(fineMesh.material);
     expect((coarseMesh.material as THREE.MeshStandardMaterial).flatShading).toBe(true);
   });

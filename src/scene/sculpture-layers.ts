@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SimplifyModifier } from 'three/addons/modifiers/SimplifyModifier.js';
 
 import type { LionRegion } from './sculpture-system';
 
@@ -20,6 +21,25 @@ function replaceMaterials(root: THREE.Object3D, coarse: boolean): void {
     });
     object.castShadow = true;
     object.receiveShadow = true;
+  });
+}
+
+const DECIMATE_RATIO = 0.15;
+
+function decimateGeometry(root: THREE.Object3D): void {
+  const modifier = new SimplifyModifier();
+  root.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    const geometry = object.geometry.toNonIndexed();
+    const triangleCount = geometry.index
+      ? geometry.index.count / 3
+      : geometry.getAttribute('position').count / 3;
+    const target = Math.max(4, Math.floor(triangleCount * DECIMATE_RATIO));
+    try {
+      object.geometry = modifier.modify(geometry, target);
+    } catch {
+      // Simplification may fail for degenerate geometry; keep original
+    }
   });
 }
 
@@ -50,7 +70,9 @@ export function prepareSculptureLayers(source: THREE.Group, targetHeight = 2.8):
   };
 
   const fine = makeLayer('fine_lion', source, false);
-  const coarse = makeLayer('coarse_lion', source.clone(true), true);
+  const coarseSource = source.clone(true);
+  decimateGeometry(coarseSource);
+  const coarse = makeLayer('coarse_lion', coarseSource, true);
   root.add(fine, coarse);
   root.updateMatrixWorld(true);
   return { root, fine, coarse, bounds: new THREE.Box3().setFromObject(fine) };
