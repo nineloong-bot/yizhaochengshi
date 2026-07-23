@@ -37,6 +37,7 @@ interface AppScene {
 interface AppUI {
   render(snapshot: GameSnapshot & { elapsedSeconds?: number }): void;
   renderIntermission?(completedPhase: GamePhase): void;
+  renderViewWork?(): void;
   showCultureCards?(): void;
   setIdleHint?(visible: boolean): void;
   notifyInteraction?(): void;
