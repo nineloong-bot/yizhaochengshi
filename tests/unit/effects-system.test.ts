@@ -21,23 +21,31 @@ describe('EffectsSystem', () => {
     expect(effects.visibleParticleCount).toBe(cap);
   });
 
-  it('drops only named prepared rough groups', () => {
+  it('drops only registered generated blank blocks for 450ms', () => {
     const scene = new THREE.Scene();
     const roughRoot = new THREE.Group();
     const prepared = new THREE.Group();
-    prepared.name = 'rough_01';
+    prepared.name = 'blank_y0_z0_x0';
     const unrelated = new THREE.Group();
     unrelated.name = 'other_mesh';
     roughRoot.add(prepared, unrelated);
     const effects = new EffectsSystem(scene, roughRoot);
+    effects.registerDropTargets(['blank_y0_z0_x0']);
 
     expect(effects.dropBlock('other_mesh')).toBe(false);
-    expect(effects.dropBlock('rough_02')).toBe(false);
-    expect(effects.dropBlock('rough_01')).toBe(true);
-    effects.update(0.1);
+    expect(effects.dropBlock('blank_y0_z0_x1')).toBe(false);
+    expect(effects.dropBlock('blank_y0_z0_x0')).toBe(true);
+    for (let index = 0; index < 4; index += 1) effects.update(0.1);
 
     expect(prepared.position.y).toBeLessThan(0);
+    expect(prepared.visible).toBe(true);
+    effects.update(0.05);
+    expect(prepared.visible).toBe(false);
     expect(unrelated.position.y).toBe(0);
+
+    effects.reset();
+    expect(prepared.position.y).toBe(0);
+    expect(prepared.visible).toBe(true);
   });
 
   it('recoils the visual tool without changing the raycast sculpture', () => {

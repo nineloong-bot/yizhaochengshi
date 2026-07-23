@@ -19,7 +19,7 @@ function createStorage() {
 describe('persistence', () => {
   it('round-trips a valid snapshot and resumes it unpaused', () => {
     const { adapter } = createStorage();
-    const snapshot = { phase: 'shaping' as const, phaseProgress: 0.4, score: 25, paused: true };
+    const snapshot = { phase: 'shaping' as const, phaseProgress: 0.4, sectionProgress: [0.4, 0.4, 0.4] as [number, number, number], score: 25, paused: true, intermission: null };
 
     saveProgress(snapshot, adapter);
 
@@ -57,7 +57,7 @@ describe('persistence', () => {
       setItem: (_key: string, _value: string): void => { throw failure; },
       removeItem: (_key: string): void => { throw failure; },
     };
-    const snapshot = { phase: 'roughing' as const, phaseProgress: 0.2, score: 10, paused: false };
+    const snapshot = { phase: 'roughing' as const, phaseProgress: 0.2, sectionProgress: [0.2, 0.2, 0.2] as [number, number, number], score: 10, paused: false, intermission: null };
 
     expect(() => saveProgress(snapshot, adapter)).not.toThrow();
     expect(loadProgress(adapter)).toBeNull();
@@ -69,7 +69,7 @@ describe('persistence', () => {
     Reflect.deleteProperty(globalThis, 'localStorage');
 
     try {
-      const snapshot = { phase: 'roughing' as const, phaseProgress: 0.2, score: 10, paused: false };
+      const snapshot = { phase: 'roughing' as const, phaseProgress: 0.2, sectionProgress: [0.2, 0.2, 0.2] as [number, number, number], score: 10, paused: false, intermission: null };
       expect(() => saveProgress(snapshot)).not.toThrow();
       expect(loadProgress()).toBeNull();
       expect(() => clearProgress()).not.toThrow();
@@ -88,7 +88,7 @@ describe('persistence', () => {
     });
 
     try {
-      const snapshot = { phase: 'roughing' as const, phaseProgress: 0.2, score: 10, paused: false };
+      const snapshot = { phase: 'roughing' as const, phaseProgress: 0.2, sectionProgress: [0.2, 0.2, 0.2] as [number, number, number], score: 10, paused: false, intermission: null };
       expect(() => saveProgress(snapshot)).not.toThrow();
       expect(loadProgress()).toBeNull();
       expect(() => clearProgress()).not.toThrow();

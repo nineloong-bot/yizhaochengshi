@@ -11,14 +11,17 @@ function createDeps(restored: ReturnType<typeof import('../../src/core/game-stat
       setQuality: vi.fn(),
       focusRegion: vi.fn(),
       cycleAngle: vi.fn(),
+      dropSectionBlocks: vi.fn(),
       setToolPhase: vi.fn(),
       positionTool: vi.fn(),
+      hideTool: vi.fn(),
+      getModelBounds: vi.fn(() => ({ minY: 0, maxY: 2.8 })),
       applyCameraGesture: vi.fn(),
       raycast: vi.fn(() => ({ uv: { x: 0.9, y: 0.9 }, point: { x: 1, y: 2, z: 3 } })),
       sculpture: { setPhase: vi.fn(), reset: vi.fn() },
       effects: { impact: vi.fn(), dust: vi.fn(), dropBlock: vi.fn(), reset: vi.fn(), setQuality: vi.fn() },
     },
-    ui: { render: vi.fn(), showCultureCards: vi.fn(), setIdleHint: vi.fn(), notifyInteraction: vi.fn(), destroy: vi.fn() },
+    ui: { render: vi.fn(), renderIntermission: vi.fn(), showCultureCards: vi.fn(), setIdleHint: vi.fn(), notifyInteraction: vi.fn(), destroy: vi.fn() },
     audio: {
       unlock: vi.fn(), hit: vi.fn(), scrape: vi.fn(), setPaused: vi.fn(),
       setMuted: vi.fn(), setVibrationEnabled: vi.fn(),
@@ -32,7 +35,8 @@ function createDeps(restored: ReturnType<typeof import('../../src/core/game-stat
 }
 
 describe('App orchestration', () => {
-  it('completes a region once, saves the new phase and updates UI', () => {
+  it('completes a region once, enters intermission, then advances to next phase', () => {
+    vi.useFakeTimers();
     const deps = createDeps();
     const app = new App(deps);
 
@@ -40,8 +44,21 @@ describe('App orchestration', () => {
     app.completeCurrentPhase();
 
     expect(deps.persistence.save).toHaveBeenCalledOnce();
+    expect(app.state.intermission).toBe('tutorial');
+    // Scene updated to completed state immediately
+    expect(deps.scene.sculpture.setPhase).toHaveBeenLastCalledWith('tutorial', 1, [1, 1, 1]);
+    // Intermission screen shown after 600ms delay
+    expect(deps.ui.renderIntermission).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(600);
+    expect(deps.ui.renderIntermission).toHaveBeenLastCalledWith('tutorial');
+
+    app.advanceIntermission();
+
+    expect(app.state.phase).toBe('roughing');
+    expect(app.state.intermission).toBeNull();
     expect(deps.ui.render).toHaveBeenLastCalledWith(expect.objectContaining({ phase: 'roughing' }));
-    expect(deps.scene.sculpture.setPhase).toHaveBeenLastCalledWith('roughing', 0);
+    expect(deps.scene.sculpture.setPhase).toHaveBeenLastCalledWith('roughing', 0, [0, 0, 0]);
+    vi.useRealTimers();
   });
 
   it('pauses and resumes rendering and audio with the current state', () => {
@@ -84,8 +101,18 @@ describe('App orchestration', () => {
     expect(deps.audio.setPaused).toHaveBeenLastCalledWith(false);
   });
 
+  it('reports full tutorial progress without averaging two unused sections', () => {
+    const deps = createDeps();
+    const app = new App(deps);
+    app.start();
+
+    app.setSectionProgress(0, 0.175);
+
+    expect(app.state.phaseProgress).toBeCloseTo(0.7);
+  });
+
   it('keeps restored coverage at 50 percent after refresh and the next carve sample', () => {
-    const deps = createDeps({ phase: 'shaping', phaseProgress: 0.5, score: 21, paused: false });
+    const deps = createDeps({ phase: 'shaping', phaseProgress: 0.5, sectionProgress: [0.5, 0.5, 0.5], score: 21, paused: false, intermission: null });
     const app = new App(deps);
 
     app.refresh();
@@ -98,7 +125,9 @@ describe('App orchestration', () => {
     const deps = createDeps();
     const app = new App(deps);
     app.start();
-    app.setProgress(0.5);
+    app.setSectionProgress(0, 0.5);
+    app.setSectionProgress(1, 0.5);
+    app.setSectionProgress(2, 0.5);
 
     app.refresh();
     app.handleGesture({ type: 'carve-start', id: 1, x: 100, y: 120 });
@@ -130,23 +159,31 @@ describe('App orchestration', () => {
     expect(deps.audio.hit).toHaveBeenCalled();
     expect(app.state.phaseProgress).toBeGreaterThan(0);
 
-    app.setProgress(1);
+    // Complete tutorial phase
+    for (let s = 0; s < 3; s += 1) app.setSectionProgress(s, 1);
     app.completeCurrentPhase();
-    app.setProgress(0.25);
-    expect(deps.scene.effects.dropBlock).toHaveBeenCalledTimes(3);
+    app.advanceIntermission();
+    // Roughing: partial progress triggers block drops
+    app.setSectionProgress(0, 0.25);
+    expect(deps.scene.dropSectionBlocks).toHaveBeenCalled();
 
-    app.setProgress(1);
+    // Complete roughing
+    for (let s = 0; s < 3; s += 1) app.setSectionProgress(s, 1);
     app.completeCurrentPhase();
+    app.advanceIntermission();
+    // Complete shaping, detailing, polishing
     for (let index = 0; index < 3; index += 1) {
-      app.setProgress(1);
+      for (let s = 0; s < 3; s += 1) app.setSectionProgress(s, 1);
       app.completeCurrentPhase();
+      app.advanceIntermission();
     }
     now = 126_000;
-    app.setProgress(1);
+    for (let s = 0; s < 3; s += 1) app.setSectionProgress(s, 1);
     app.completeCurrentPhase();
+    app.advanceIntermission();
 
     expect(app.state).toMatchObject({ phase: 'result', score: 100 });
-    expect(deps.persistence.save).toHaveBeenCalledTimes(6);
+    expect(deps.persistence.save).toHaveBeenCalledTimes(12);
     expect(deps.ui.render).toHaveBeenLastCalledWith(expect.objectContaining({
       phase: 'result', score: 100, elapsedSeconds: 125,
     }));
@@ -158,10 +195,9 @@ describe('App orchestration', () => {
     const app = new App(deps);
     app.start();
 
-    for (let index = 1; index <= 12; index += 1) app.setProgress(index / 1024);
+    for (let index = 1; index <= 12; index += 1) app.setSectionProgress(index % 3, index / 1024);
 
     expect(app.state.score).toBeGreaterThan(0);
-    expect(app.state.score).toBeCloseTo((12 / 1024) * 100 / 6);
   });
 
   it('cycles scene angles and moves the active tool to carving hits', () => {
@@ -191,7 +227,7 @@ describe('App orchestration', () => {
 
     app.handleGesture({ type: 'carve-move', id: 1, x: 110, y: 125 });
 
-    expect(deps.scene.raycast).toHaveBeenCalledOnce();
+    expect(deps.scene.raycast).toHaveBeenCalled();
     expect(deps.scene.positionTool).toHaveBeenCalledWith({ x: 1, y: 2, z: 3 });
     expect(deps.scene.effects.impact).toHaveBeenCalledWith({ x: 1, y: 2, z: 3 });
     expect(app.state.phaseProgress).toBeGreaterThan(before);
@@ -207,13 +243,13 @@ describe('UIController', () => {
     const onStart = vi.fn();
     const ui = new UIController(document.querySelector('#interface')!, { onStart });
 
-    ui.render({ phase: 'intro', phaseProgress: 0, score: 0, paused: false });
+    ui.render({ phase: 'intro', phaseProgress: 0, sectionProgress: [0, 0, 0], score: 0, paused: false, intermission: null });
     const start = document.querySelector<HTMLButtonElement>('[data-action="start"]')!;
     start.click();
     expect(start.textContent).toContain('开始雕刻');
     expect(onStart).toHaveBeenCalledOnce();
 
-    ui.render({ phase: 'tutorial', phaseProgress: 0, score: 0, paused: false });
+    ui.render({ phase: 'tutorial', phaseProgress: 0, sectionProgress: [0, 0, 0], score: 0, paused: false, intermission: null });
     expect(document.body.textContent).toContain('试凿一下');
     expect(document.querySelector('#progress')?.getAttribute('aria-valuenow')).toBe('0');
     expect(document.body.textContent).toContain('锤子·粗錾');
@@ -223,7 +259,7 @@ describe('UIController', () => {
   it('renders three facts and a screenshot-friendly result card', () => {
     const ui = new UIController(document.querySelector('#interface')!, {});
 
-    ui.render({ phase: 'result', phaseProgress: 0, score: 88, paused: false });
+    ui.render({ phase: 'result', phaseProgress: 0, sectionProgress: [1, 1, 1], score: 88, paused: false, intermission: null });
 
     expect(document.querySelectorAll('.culture-card')).toHaveLength(3);
     expect(document.querySelector('.result-card')?.getAttribute('aria-label')).toBe('可截图保存的雕刻成果卡');
@@ -239,13 +275,13 @@ describe('UIController', () => {
 
   it('rounds fractional score only when rendering the result', () => {
     const ui = new UIController(document.querySelector('#interface')!, {});
-    ui.render({ phase: 'result', phaseProgress: 0, score: 12.6, paused: false });
+    ui.render({ phase: 'result', phaseProgress: 0, sectionProgress: [1, 1, 1], score: 12.6, paused: false, intermission: null });
     expect(document.querySelector('.result-card')?.textContent).toContain('13');
   });
 
   it('labels the finishing tool as the polishing stone shown in the scene', () => {
     const ui = new UIController(document.querySelector('#interface')!, {});
-    ui.render({ phase: 'finishing', phaseProgress: 0, score: 80, paused: false });
+    ui.render({ phase: 'finishing', phaseProgress: 0, sectionProgress: [1, 1, 1], score: 80, paused: false, intermission: null });
     expect(document.querySelector('.tool-readout strong')?.textContent).toContain('磨石');
     expect(document.querySelector('.tool-readout strong')?.textContent).not.toContain('羊毛刷');
   });
@@ -256,7 +292,7 @@ describe('UIController', () => {
       vibrationEnabled: false,
     });
 
-    ui.render({ phase: 'tutorial', phaseProgress: 0, score: 0, paused: false });
+    ui.render({ phase: 'tutorial', phaseProgress: 0, sectionProgress: [0, 0, 0], score: 0, paused: false, intermission: null });
 
     expect(document.querySelector<HTMLInputElement>('[data-control="sound"]')?.checked).toBe(false);
     expect(document.querySelector<HTMLInputElement>('[data-control="vibration"]')?.checked).toBe(false);

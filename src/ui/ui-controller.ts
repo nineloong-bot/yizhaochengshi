@@ -1,4 +1,5 @@
-import { ASSET_CREDITS, CULTURE_CARDS, PHASE_CONTENT, SOURCE_LINKS } from '../content/content';
+import { ASSET_CREDITS, CULTURE_CARDS, INTERMISSION_CONTENT, PHASE_CONTENT, SOURCE_LINKS } from '../content/content';
+import { phaseConfig } from '../core/phase-config';
 import type { GamePhase, GameSnapshot } from '../core/game-state';
 
 export interface UIActions {
@@ -7,6 +8,8 @@ export interface UIActions {
   onChangeAngle?: () => void;
   onMutedChange?: (muted: boolean) => void;
   onVibrationChange?: (enabled: boolean) => void;
+  onInteractionModeChange?: (mode: 'carve' | 'rotate') => void;
+  onAdvanceIntermission?: () => void;
 }
 
 export interface UIPreferences {
@@ -15,11 +18,6 @@ export interface UIPreferences {
 }
 
 type UIState = GameSnapshot & { elapsedSeconds?: number };
-
-const TOOLS: Partial<Record<GamePhase, string>> = {
-  tutorial: '锤子·粗錾', roughing: '锤子·粗錾', shaping: '锤子·平錾',
-  detailing: '锤子·细錾', polishing: '磨石', finishing: '磨石·打亮',
-};
 
 const PHASE_INDEX: Partial<Record<GamePhase, number>> = {
   tutorial: 0, roughing: 1, shaping: 2, detailing: 3, polishing: 4, finishing: 5,
@@ -31,6 +29,7 @@ export class UIController {
   private muted = false;
   private vibrationEnabled = true;
   private loadProgress = 0;
+  private interactionMode: 'carve' | 'rotate' = 'carve';
 
   constructor(
     private readonly root: HTMLElement,
@@ -49,6 +48,21 @@ export class UIController {
     if (snapshot.phase === 'intro') this.renderIntro();
     else if (snapshot.phase === 'result') this.renderResult(snapshot);
     else this.renderHud(snapshot);
+  }
+
+  renderIntermission(completedPhase: GamePhase): void {
+    const content = INTERMISSION_CONTENT[completedPhase as keyof typeof INTERMISSION_CONTENT];
+    if (!content) return;
+    this.clearIdleTimer();
+    this.root.innerHTML = `
+      <section class="intermission-screen" aria-live="polite">
+        <div class="intermission-card">
+          <span class="eyebrow">工序完成</span>
+          <h1>${content.title}</h1>
+          <p>${content.description}</p>
+          <button class="primary-action" type="button" data-action="advance"><span>${content.nextLabel}</span><b aria-hidden="true">↗</b></button>
+        </div>
+      </section>`;
   }
 
   showCultureCards(): void {
@@ -115,6 +129,7 @@ export class UIController {
     const phaseIndex = PHASE_INDEX[snapshot.phase] ?? 0;
     const progress = Math.round(snapshot.phaseProgress * 100);
     const total = Math.round(((phaseIndex + snapshot.phaseProgress) / 6) * 100);
+    const isCarve = this.interactionMode === 'carve';
     this.root.innerHTML = `
       <section class="game-hud" aria-live="polite">
         <header class="phase-header">
@@ -124,7 +139,11 @@ export class UIController {
         </header>
         <div id="idle-hint" class="idle-hint" hidden><span aria-hidden="true">↗</span>沿发光区域缓慢滑动</div>
         <footer class="workbench-controls">
-          <div class="tool-readout"><span class="eyebrow">当前工具</span><strong>${TOOLS[snapshot.phase] ?? '錾子'}</strong></div>
+          <div class="tool-readout"><span class="eyebrow">当前工具</span><strong>${phaseConfig(snapshot.phase)?.toolLabel ?? '錾子'}</strong></div>
+          <button class="mode-toggle ${isCarve ? 'mode-toggle--carve' : 'mode-toggle--rotate'}" type="button" data-action="toggle-mode" aria-label="${isCarve ? '雕刻模式' : '旋转模式'}">
+            <span class="mode-toggle__icon">${isCarve ? '錾' : '↻'}</span>
+            <span class="mode-toggle__label">${isCarve ? '雕刻' : '旋转'}</span>
+          </button>
           <div class="toggle-pair">
             <label><input type="checkbox" data-control="sound" ${this.muted ? '' : 'checked'}><span>声音</span></label>
             <label><input type="checkbox" data-control="vibration" ${this.vibrationEnabled ? 'checked' : ''}><span>震动</span></label>
@@ -183,6 +202,12 @@ export class UIController {
     if (action === 'reset') this.actions.onReset?.();
     if (action === 'angle') this.actions.onChangeAngle?.();
     if (action === 'reload') location.reload();
+    if (action === 'toggle-mode') {
+      this.interactionMode = this.interactionMode === 'carve' ? 'rotate' : 'carve';
+      this.actions.onInteractionModeChange?.(this.interactionMode);
+      if (this.current) this.renderHud(this.current);
+    }
+    if (action === 'advance') this.actions.onAdvanceIntermission?.();
   };
 
   private handleChange = (event: Event): void => {

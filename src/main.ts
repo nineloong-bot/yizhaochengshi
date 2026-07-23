@@ -6,7 +6,6 @@ import { clearProgress, loadProgress, saveProgress } from './core/persistence';
 import { GestureInterpreter } from './input/gesture-interpreter';
 import { QualityController, chooseInitialQuality } from './performance/quality-controller';
 import { AssetLoadError, SceneManager } from './scene/scene-manager';
-import type { LionRegion } from './scene/sculpture-system';
 import { UIController } from './ui/ui-controller';
 
 function supportsWebGL(): boolean {
@@ -51,6 +50,8 @@ if (!supportsWebGL()) {
     onChangeAngle: () => app.changeAngle(),
     onMutedChange: (muted) => app.setMuted(muted),
     onVibrationChange: (enabled) => app.setVibrationEnabled(enabled),
+    onInteractionModeChange: (mode) => gestures.setInteractionMode(mode),
+    onAdvanceIntermission: () => app.advanceIntermission(),
   }, { muted: audio.isMuted, vibrationEnabled: audio.isVibrationEnabled });
   scene = new SceneManager(initialQuality, (progress) => ui.setLoading(progress));
   app = new App({
@@ -62,17 +63,10 @@ if (!supportsWebGL()) {
   });
 
   const gestures = new GestureInterpreter();
-  const phaseRegions: Partial<Record<string, LionRegion>> = {
-    tutorial: 'lion_head', roughing: 'lion_chest', shaping: 'lion_paws',
-    detailing: 'lion_mane', polishing: 'lion_face', finishing: 'lion_head',
-  };
-  const currentRegion = (): LionRegion => phaseRegions[app.state.phase] ?? 'lion_head';
-
   sceneContainer.addEventListener('pointerdown', (event) => {
     event.preventDefault();
     void audio.unlock();
-    const hitsSculpture = Boolean(scene.raycast(event.clientX, event.clientY, currentRegion()));
-    app.handleGesture(gestures.handlePointerDown(event, hitsSculpture));
+    app.handleGesture(gestures.handlePointerDown(event));
   });
   sceneContainer.addEventListener('pointermove', (event) => {
     event.preventDefault();

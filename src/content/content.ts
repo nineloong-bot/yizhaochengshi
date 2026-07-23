@@ -49,6 +49,42 @@ export const PHASE_CONTENT: Record<
   },
 };
 
+export const INTERMISSION_CONTENT: Record<
+  'tutorial' | 'roughing' | 'shaping' | 'detailing' | 'polishing' | 'finishing',
+  { title: string; description: string; nextLabel: string }
+> = {
+  tutorial: {
+    title: '试凿完成',
+    description: '你已熟悉錾子的手感。接下来剥去大块余料，让石狮的轮廓显现。',
+    nextLabel: '开始剥荒',
+  },
+  roughing: {
+    title: '剥荒完成',
+    description: '粗坯已去除，石狮的大致形状浮现。接下来定型头部、胸部和前爪。',
+    nextLabel: '开始定型',
+  },
+  shaping: {
+    title: '定型完成',
+    description: '石狮的主要结构已清晰。接下来用细錾雕琢鬃毛和五官。',
+    nextLabel: '开始雕琢',
+  },
+  detailing: {
+    title: '雕琢完成',
+    description: '鬃毛和五官已刻出，石狮的神态苏醒。接下来磨光表面。',
+    nextLabel: '开始磨光',
+  },
+  polishing: {
+    title: '磨光完成',
+    description: '汉白玉呈现出柔和光泽。最后轻扫打亮，让光线绕作品一周。',
+    nextLabel: '开始打亮',
+  },
+  finishing: {
+    title: '打亮完成',
+    description: '从粗坯到成品，一头汉白玉小石狮由石成艺。',
+    nextLabel: '查看成果',
+  },
+};
+
 export const CULTURE_CARDS = [
   '曲阳石雕已有两千多年历史。',
   '汉白玉与石狮是曲阳石雕的重要文化形象。',

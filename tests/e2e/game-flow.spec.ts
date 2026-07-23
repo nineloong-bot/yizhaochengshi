@@ -46,6 +46,8 @@ test('real canvas pointer input completes a coverage phase and changes the carvi
     }
   }
   await page.mouse.up();
+  await expect(page.getByRole('heading', { name: '试凿完成' })).toBeVisible();
+  await page.getByRole('button', { name: '开始剥荒' }).click();
   await expect(page.getByText('剥荒', { exact: true })).toBeVisible();
 
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('yizaocengshi.progress.v1') ?? 'null'));

@@ -42,7 +42,11 @@ function createSceneHarness(loadModel: SceneManagerDependencies['loadModel']) {
   return { cancelFrame, container, dependencies, observer, renderer };
 }
 
-const emptyGltf = (): GLTF => ({ scene: new THREE.Group() }) as GLTF;
+const emptyGltf = (): GLTF => {
+  const scene = new THREE.Group();
+  scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()));
+  return { scene } as GLTF;
+};
 
 describe('scene asset loading', () => {
   it('automatically retries once before succeeding', async () => {
@@ -139,7 +143,87 @@ describe('projected coverage mapping', () => {
 });
 
 describe('loaded visual integration', () => {
-  it('applies clipping reveal and polish to the real loaded lion material', async () => {
+  it('keeps block, coarse and fine layers exclusive across middle phases', async () => {
+    const loadModel = vi.fn(async (url: string) => {
+      const root = new THREE.Group();
+      if (url.includes('quyang-lion')) {
+        root.add(new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshStandardMaterial()));
+      }
+      return { scene: root } as GLTF;
+    });
+    const { container, dependencies } = createSceneHarness(loadModel);
+    const manager = new SceneManager('medium', undefined, dependencies);
+    await manager.mount(container);
+
+    manager.sculpture.setPhase('roughing', 0, [0, 0, 0]);
+    const roughingStart = manager.getLayerDebugState();
+    expect(roughingStart.visibleRemovableBlocks).toBeGreaterThan(0);
+    expect(roughingStart.visibleEmbryoBlocks).toBeGreaterThan(0);
+    expect(roughingStart.coarseVisible).toBe(false);
+    expect(roughingStart.fineVisible).toBe(false);
+
+    manager.sculpture.setPhase('roughing', 1, [1, 1, 1]);
+    expect(manager.getLayerDebugState()).toMatchObject({
+      visibleRemovableBlocks: 0, coarseVisible: false, fineVisible: false,
+    });
+
+    manager.sculpture.setPhase('shaping', 1 / 3, [1, 0, 0]);
+    expect(manager.getLayerDebugState()).toMatchObject({
+      coarseVisible: true, fineVisible: false,
+      coarseSections: [1, 0, 0],
+    });
+
+    manager.sculpture.setPhase('detailing', 1 / 3, [1, 0, 0]);
+    expect(manager.getLayerDebugState()).toMatchObject({
+      coarseVisible: true, fineVisible: true,
+      fineSections: [1, 0, 0],
+    });
+  });
+
+  it('rebuilds the same shaping state directly or through earlier phases', async () => {
+    const loadModel = vi.fn(async (url: string) => {
+      const root = new THREE.Group();
+      if (url.includes('quyang-lion')) root.add(new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8)));
+      return { scene: root } as GLTF;
+    });
+    const firstHarness = createSceneHarness(loadModel);
+    const direct = new SceneManager('medium', undefined, firstHarness.dependencies);
+    await direct.mount(firstHarness.container);
+    direct.sculpture.setPhase('shaping', 0.5, [1, 0.5, 0]);
+
+    const secondHarness = createSceneHarness(loadModel);
+    const continuous = new SceneManager('medium', undefined, secondHarness.dependencies);
+    await continuous.mount(secondHarness.container);
+    continuous.sculpture.setPhase('roughing', 1, [1, 1, 1]);
+    continuous.sculpture.setPhase('shaping', 0.2, [0.6, 0, 0]);
+    continuous.sculpture.setPhase('shaping', 0.5, [1, 0.5, 0]);
+
+    expect(continuous.getLayerDebugState()).toEqual(direct.getLayerDebugState());
+  });
+
+  it('reset followed by roughing restores a full blank without layer residue', async () => {
+    const loadModel = vi.fn(async (url: string) => {
+      const root = new THREE.Group();
+      if (url.includes('quyang-lion')) root.add(new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8)));
+      return { scene: root } as GLTF;
+    });
+    const { container, dependencies } = createSceneHarness(loadModel);
+    const manager = new SceneManager('medium', undefined, dependencies);
+    await manager.mount(container);
+    manager.sculpture.setPhase('roughing', 0, [0, 0, 0]);
+    const expected = manager.getLayerDebugState();
+    manager.dropSectionBlocks(0, 0, 0.25);
+    for (let index = 0; index < 5; index += 1) manager.effects.update(0.1);
+    manager.sculpture.setPhase('detailing', 1, [1, 1, 1]);
+
+    manager.sculpture.reset();
+    manager.effects.reset();
+    manager.sculpture.setPhase('roughing', 0, [0, 0, 0]);
+
+    expect(manager.getLayerDebugState()).toEqual(expected);
+  });
+
+  it('applies section reveal and polish to the real loaded lion material', async () => {
     let lionMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | undefined;
     const loadModel = vi.fn(async (url: string) => {
       const root = new THREE.Group();
@@ -158,16 +242,16 @@ describe('loaded visual integration', () => {
     await manager.mount(container);
 
     manager.sculpture.setPhase('tutorial', 0);
-    expect(lionMesh?.visible).toBe(false);
-    manager.sculpture.setPhase('detailing', 0.5);
     expect(lionMesh?.visible).toBe(true);
-    expect(lionMesh?.material.clippingPlanes).toHaveLength(1);
+    manager.sculpture.setPhase('detailing', 0.5, [0.5, 0.5, 0.5]);
+    expect(lionMesh?.visible).toBe(true);
+    expect(lionMesh?.material.userData.layerSectionValues).toEqual([0.5, 0.5, 0.5]);
     manager.sculpture.setPhase('polishing', 0.5);
     expect(lionMesh?.material.roughness).toBeLessThan(0.72);
     expect(renderer.localClippingEnabled).toBe(true);
   });
 
-  it('keeps clipping plane identity and material version stable during ordinary reveal progress', async () => {
+  it('keeps the section shader and material version stable during ordinary reveal progress', async () => {
     let lionMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | undefined;
     const loadModel = vi.fn(async (url: string) => {
       const root = new THREE.Group();
@@ -181,17 +265,15 @@ describe('loaded visual integration', () => {
     const manager = new SceneManager('medium', undefined, dependencies);
     await manager.mount(container);
 
-    manager.sculpture.setPhase('detailing', 0.2);
+    manager.sculpture.setPhase('detailing', 0.2, [0.2, 0.2, 0.2]);
     const material = lionMesh!.material;
-    const clippingArray = material.clippingPlanes;
-    const plane = clippingArray?.[0];
+    const compileHook = material.onBeforeCompile;
     const version = material.version;
-    manager.sculpture.setPhase('detailing', 0.3);
+    manager.sculpture.setPhase('detailing', 0.3, [0.3, 0.3, 0.3]);
 
-    expect(material.clippingPlanes).toBe(clippingArray);
-    expect(material.clippingPlanes?.[0]).toBe(plane);
+    expect(material.onBeforeCompile).toBe(compileHook);
     expect(material.version).toBe(version);
-    expect(plane?.constant).not.toBe(0);
+    expect(material.userData.layerSectionValues).toEqual([0.3, 0.3, 0.3]);
   });
 
   it('caches projected region bounds until a camera gesture invalidates them', async () => {

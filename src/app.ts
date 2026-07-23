@@ -1,4 +1,5 @@
 import { CarvingController } from './carving/carving-controller';
+import { phaseConfig } from './core/phase-config';
 import { createInitialSnapshot, transition, type GamePhase, type GameSnapshot } from './core/game-state';
 import type { GestureEvent } from './input/gesture-interpreter';
 import type { LionRegion } from './scene/sculpture-system';
@@ -10,15 +11,18 @@ interface AppScene {
   setQuality?(tier: 'low' | 'medium' | 'high'): void;
   focusRegion?(region: LionRegion): void;
   cycleAngle?(): number;
+  dropSectionBlocks?(section: number, previousProgress: number, progress: number): void;
   setToolPhase?(phase: GamePhase): void;
   positionTool?(point: EffectPoint): void;
+  hideTool?(): void;
+  getModelBounds?(): { minY: number; maxY: number };
   applyCameraGesture(gesture: { deltaX?: number; deltaY?: number; scale?: number; panX?: number; panY?: number }): void;
   raycast(x: number, y: number, region: LionRegion): {
     uv?: { x: number; y: number };
     point?: EffectPoint;
   } | undefined;
   sculpture: {
-    setPhase(phase: GamePhase, progress?: number): void;
+    setPhase(phase: GamePhase, progress?: number, sectionProgress?: [number, number, number]): void;
     reset(): void;
   };
   effects?: {
@@ -32,6 +36,7 @@ interface AppScene {
 
 interface AppUI {
   render(snapshot: GameSnapshot & { elapsedSeconds?: number }): void;
+  renderIntermission?(completedPhase: GamePhase): void;
   showCultureCards?(): void;
   setIdleHint?(visible: boolean): void;
   notifyInteraction?(): void;
@@ -67,17 +72,6 @@ export interface AppDependencies {
   now?: () => number;
 }
 
-const PHASE_REGIONS: Partial<Record<GamePhase, LionRegion>> = {
-  tutorial: 'lion_head',
-  roughing: 'lion_chest',
-  shaping: 'lion_paws',
-  detailing: 'lion_mane',
-  polishing: 'lion_face',
-  finishing: 'lion_head',
-};
-
-const CARVING_PHASES = new Set<GamePhase>(Object.keys(PHASE_REGIONS) as GamePhase[]);
-
 export class App {
   private snapshot: GameSnapshot;
   private controller?: CarvingController;
@@ -107,52 +101,87 @@ export class App {
     this.synchronize();
   }
 
-  setProgress(value: number): void {
-    if (!CARVING_PHASES.has(this.snapshot.phase) || this.snapshot.paused) return;
-    const previous = this.snapshot.phaseProgress;
-    const transitioned = transition(this.snapshot, { type: 'SET_PROGRESS', value });
-    const earned = (Math.max(0, transitioned.phaseProgress - previous) * 100) / 6;
-    this.snapshot = { ...transitioned, score: Math.min(100, this.snapshot.score + earned) };
+  setSectionProgress(section: number, value: number): void {
+    const config = phaseConfig(this.snapshot.phase);
+    if (!config || this.snapshot.paused) return;
+    const previousSp = this.snapshot.sectionProgress[section];
+    // Normalize raw coverage (0-threshold) → display progress (0-1)
+    const normalized = Math.min(1, value / config.threshold);
+    // Score: each section contributes up to 100/3 points
+    const delta = Math.max(0, normalized - previousSp);
+    this.snapshot = transition(this.snapshot, { type: 'SET_SECTION_PROGRESS', section, value: normalized });
+    if (config.sectionMode === 'single') this.snapshot = { ...this.snapshot, phaseProgress: normalized };
+    this.snapshot = { ...this.snapshot, score: Math.min(100, this.snapshot.score + (delta * 100) / 3) };
+    // Drop rough blocks for this section
     if (this.snapshot.phase === 'roughing') {
-      const previousBlocks = Math.floor(previous * 12);
-      const currentBlocks = Math.floor(transitioned.phaseProgress * 12);
-      for (let index = previousBlocks; index < currentBlocks; index += 1) {
-        this.dependencies.scene.effects?.dropBlock?.(`rough_${String(index + 1).padStart(2, '0')}`);
-      }
+      this.dependencies.scene.dropSectionBlocks?.(section, previousSp, this.snapshot.sectionProgress[section]);
     }
     this.synchronize(false);
   }
 
   completeCurrentPhase(): void {
     if (this.snapshot.paused || this.snapshot.phase === 'intro' || this.snapshot.phase === 'result') return;
-    const before = this.snapshot.phase;
     this.snapshot = transition(this.snapshot, { type: 'COMPLETE_PHASE' });
-    if (this.snapshot.phase === before) return;
+    this.dependencies.persistence.save(this.snapshot);
+    // Update scene to show completed state (progress=1) before intermission
+    this.dependencies.scene.sculpture.setPhase(this.snapshot.phase, 1, [1, 1, 1]);
+    this.dependencies.scene.setToolPhase?.(this.snapshot.phase);
+    this.dependencies.scene.hideTool?.();
+    // Brief delay before showing intermission screen
+    setTimeout(() => this.showIntermission(), 600);
+  }
+
+  advanceIntermission(): void {
+    if (!this.snapshot.intermission) return;
+    this.snapshot = transition(this.snapshot, { type: 'ADVANCE_INTERMISSION' });
     this.dependencies.persistence.save(this.snapshot);
     this.synchronize();
     if (this.snapshot.phase === 'result') this.dependencies.ui.showCultureCards?.();
   }
 
+  private showIntermission(): void {
+    if (this.snapshot.intermission && !this.destroyed) {
+      this.dependencies.ui.renderIntermission?.(this.snapshot.intermission);
+    }
+  }
+
   handleGesture(event: GestureEvent): void {
-    if (this.snapshot.paused || this.snapshot.phase === 'intro' || this.snapshot.phase === 'result') return;
+    if (this.snapshot.paused || this.snapshot.intermission || this.snapshot.phase === 'intro' || this.snapshot.phase === 'result') return;
     this.dependencies.ui.notifyInteraction?.();
+    const config = phaseConfig(this.snapshot.phase);
+    const regions = config?.regions;
     if (event.type === 'double-tap') {
-      const region = PHASE_REGIONS[this.snapshot.phase];
-      if (region) this.dependencies.scene.focusRegion?.(region);
+      if (regions?.[0]) this.dependencies.scene.focusRegion?.(regions[0]);
       return;
     }
     let carvingHit: ReturnType<AppScene['raycast']> | null | undefined;
     if (event.type === 'carve-start' || event.type === 'carve-move') {
-      const region = PHASE_REGIONS[this.snapshot.phase];
-      carvingHit = region ? this.dependencies.scene.raycast(event.x, event.y, region) ?? null : null;
+      // Raycast all active regions, pick the closest hit
+      carvingHit = null;
+      if (regions) {
+        let closestDist = Infinity;
+        for (const region of regions) {
+          const hit = this.dependencies.scene.raycast(event.x, event.y, region);
+          if (hit?.point) {
+            const dist = hit.point.x ** 2 + hit.point.y ** 2 + hit.point.z ** 2;
+            if (dist < closestDist) {
+              closestDist = dist;
+              carvingHit = hit;
+            }
+          }
+        }
+      }
       const point = carvingHit?.point;
       if (point) {
         this.dependencies.scene.positionTool?.(point);
         this.dependencies.scene.effects?.impact(point);
         this.dependencies.scene.effects?.dust(point);
-        if (this.snapshot.phase === 'polishing') this.dependencies.audio?.scrape?.();
+        if (config?.audio === 'scrape') this.dependencies.audio?.scrape?.();
         else this.dependencies.audio?.hit?.();
       }
+    }
+    if (event.type === 'carve-end' || event.type === 'camera-start') {
+      this.dependencies.scene.hideTool?.();
     }
     this.controller?.handle(event, carvingHit);
   }
@@ -187,7 +216,7 @@ export class App {
 
   samplePerformance(framesPerSecond: number): void {
     if (this.destroyed || this.snapshot.paused) return;
-    const carvingActive = CARVING_PHASES.has(this.snapshot.phase);
+    const carvingActive = Boolean(phaseConfig(this.snapshot.phase));
     const tier = this.dependencies.quality.sample(framesPerSecond, carvingActive);
     if (tier === this.qualityTier) return;
     this.qualityTier = tier;
@@ -207,7 +236,14 @@ export class App {
   }
 
   refresh(): void {
-    if (!this.destroyed) this.synchronize();
+    if (this.destroyed) return;
+    if (this.snapshot.intermission) {
+      this.dependencies.scene.sculpture.setPhase(this.snapshot.phase, 1, [1, 1, 1]);
+      this.dependencies.scene.setToolPhase?.(this.snapshot.phase);
+      this.showIntermission();
+    } else {
+      this.synchronize();
+    }
   }
 
   destroy(): void {
@@ -221,16 +257,19 @@ export class App {
   }
 
   private synchronize(rebuildController = true): void {
-    this.dependencies.scene.sculpture.setPhase(this.snapshot.phase, this.snapshot.phaseProgress);
+    this.dependencies.scene.sculpture.setPhase(this.snapshot.phase, this.snapshot.phaseProgress, this.snapshot.sectionProgress);
     this.dependencies.scene.setToolPhase?.(this.snapshot.phase);
     if (rebuildController) {
-      const region = PHASE_REGIONS[this.snapshot.phase];
-      this.controller = region
-        ? new CarvingController(this.dependencies.scene, region, {
-          onProgress: (progress) => this.setProgress(progress),
-          onComplete: () => this.completeCurrentPhase(),
-        }, undefined, undefined, this.snapshot.phaseProgress)
-        : undefined;
+      const config = phaseConfig(this.snapshot.phase);
+      if (config) {
+        this.controller = new CarvingController(this.dependencies.scene, config.regions, {
+          onSectionProgress: (section, progress) => this.setSectionProgress(section, progress),
+          onAllSectionsComplete: () => this.completeCurrentPhase(),
+        }, undefined, undefined, this.snapshot.sectionProgress, config.sectionMode === 'single', config.threshold,
+        this.dependencies.scene.getModelBounds?.() ?? { minY: 0, maxY: 2.8 });
+      } else {
+        this.controller = undefined;
+      }
     }
     this.dependencies.ui.render(this.viewState());
   }

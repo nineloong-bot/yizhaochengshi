@@ -382,6 +382,48 @@ a { color: var(--gilt-bright); }
   background: rgb(197 162 99 / 10%);
 }
 
+.mode-toggle {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  min-height: 44px;
+  padding: 0 .6rem;
+  border: 1px solid var(--line);
+  background: transparent;
+  font-size: .72rem;
+  letter-spacing: .06em;
+}
+
+.mode-toggle__icon {
+  display: grid;
+  width: 1.6rem;
+  height: 1.6rem;
+  place-items: center;
+  border-radius: 50%;
+  font-size: .85rem;
+  font-weight: 700;
+}
+
+.mode-toggle--carve {
+  border-color: rgb(197 162 99 / 50%);
+  color: var(--gilt-bright);
+}
+
+.mode-toggle--carve .mode-toggle__icon {
+  background: rgb(197 162 99 / 20%);
+  color: var(--gilt-bright);
+}
+
+.mode-toggle--rotate {
+  border-color: rgb(238 231 218 / 25%);
+  color: var(--stone-muted);
+}
+
+.mode-toggle--rotate .mode-toggle__icon {
+  background: rgb(238 231 218 / 10%);
+  color: var(--stone);
+}
+
 .angle-action {
   grid-column: 1 / -1;
   display: flex;
@@ -412,6 +454,46 @@ a { color: var(--gilt-bright); }
   height: 100%;
   background: var(--gilt-bright);
   transition: width .25s ease-out;
+}
+
+.intermission-screen {
+  display: grid;
+  height: 100%;
+  place-items: center;
+  padding: max(1.2rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(2rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+  pointer-events: auto;
+}
+
+.intermission-card {
+  width: min(100%, 22rem);
+  padding: 2rem 1.5rem;
+  border-top: 1px solid var(--gilt);
+  background: rgb(27 24 21 / 94%);
+  text-align: center;
+  animation: rise .5s both;
+  backdrop-filter: blur(12px);
+}
+
+.intermission-card .eyebrow { display: block; margin-bottom: 1rem; }
+
+.intermission-card h1 {
+  margin: 0 0 .8rem;
+  font-family: var(--display);
+  font-size: 2rem;
+  font-weight: 500;
+  letter-spacing: .04em;
+}
+
+.intermission-card p {
+  margin: 0 0 1.5rem;
+  color: var(--stone-muted);
+  font-size: .82rem;
+  line-height: 1.7;
+}
+
+.intermission-card .primary-action {
+  width: 100%;
+  margin: 0 auto;
 }
 
 .result-screen {

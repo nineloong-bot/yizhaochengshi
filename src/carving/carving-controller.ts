@@ -1,7 +1,7 @@
 import type { GestureEvent } from '../input/gesture-interpreter';
 import type { CameraGesture } from '../scene/scene-manager';
 import type { LionRegion } from '../scene/sculpture-system';
-import { CoverageTracker } from './coverage';
+import { SectionCoverageTracker, type ModelBounds } from './coverage';
 
 interface CarvingScene {
   raycast(x: number, y: number, activeRegion: LionRegion): CarvingHit | undefined;
@@ -14,23 +14,35 @@ export interface CarvingHit {
 }
 
 interface CarvingCallbacks {
-  onProgress?: (progress: number) => void;
-  onComplete?: () => void;
+  onSectionProgress?: (section: number, progress: number) => void;
+  onAllSectionsComplete?: () => void;
 }
 
 export class CarvingController {
   private activePointer?: number;
   private completionEmitted = false;
+  private readonly coverage: SectionCoverageTracker;
 
   constructor(
     private readonly scene: CarvingScene,
-    private readonly activeRegion: LionRegion,
+    private readonly activeRegions: LionRegion[],
     private readonly callbacks: CarvingCallbacks = {},
-    private readonly coverage = new CoverageTracker(32, 32, 0.85),
+    coverage?: SectionCoverageTracker,
     private readonly brushRadius = 0.22,
-    initialProgress = 0,
+    initialSectionProgress: [number, number, number] = [0, 0, 0],
+    singleSection = false,
+    threshold?: number,
+    bounds: ModelBounds = { minY: 0, maxY: 2.8 },
   ) {
-    if (initialProgress > 0) this.coverage.seed(initialProgress);
+    const completionThreshold = threshold ?? 0.70;
+    const rawInitialProgress = initialSectionProgress.map(
+      (progress) => progress * completionThreshold,
+    ) as [number, number, number];
+    this.coverage = coverage ?? new SectionCoverageTracker(
+      bounds,
+      rawInitialProgress,
+      { singleSection, threshold: completionThreshold },
+    );
   }
 
   handle(event: GestureEvent, precomputedHit?: CarvingHit | null): void {
@@ -63,15 +75,29 @@ export class CarvingController {
   }
 
   private sample(x: number, y: number, precomputedHit?: CarvingHit | null): void {
-    const hit = precomputedHit === undefined
-      ? this.scene.raycast(x, y, this.activeRegion)
-      : precomputedHit ?? undefined;
-    if (!hit?.uv) return;
-    const progress = this.coverage.addSample(hit.uv.x, hit.uv.y, this.brushRadius);
-    this.callbacks.onProgress?.(progress);
-    if (this.coverage.complete && !this.completionEmitted) {
+    let hit: CarvingHit | undefined;
+    if (precomputedHit !== undefined) {
+      hit = precomputedHit ?? undefined;
+    } else {
+      // Raycast all active regions, pick the closest hit
+      let closestDist = Infinity;
+      for (const region of this.activeRegions) {
+        const h = this.scene.raycast(x, y, region);
+        if (h?.point) {
+          const dist = h.point.x ** 2 + h.point.y ** 2 + h.point.z ** 2;
+          if (dist < closestDist) {
+            closestDist = dist;
+            hit = h;
+          }
+        }
+      }
+    }
+    if (!hit?.uv || !hit.point) return;
+    const { section, progress } = this.coverage.addSample(hit.point.y, hit.uv.x, hit.uv.y, this.brushRadius);
+    this.callbacks.onSectionProgress?.(section, progress);
+    if (this.coverage.allComplete() && !this.completionEmitted) {
       this.completionEmitted = true;
-      this.callbacks.onComplete?.();
+      this.callbacks.onAllSectionsComplete?.();
     }
   }
 }

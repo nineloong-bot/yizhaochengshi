@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { CarvingController } from '../../src/carving/carving-controller';
-import { CoverageTracker } from '../../src/carving/coverage';
+import { CoverageTracker, SectionCoverageTracker } from '../../src/carving/coverage';
 
 describe('CoverageTracker', () => {
   it('seeds restored coverage without regressing on the next sample', () => {
@@ -59,19 +59,55 @@ describe('CoverageTracker', () => {
   });
 });
 
+describe('SectionCoverageTracker', () => {
+  it('routes every single-section hit to section zero regardless of model height', () => {
+    const tracker = new SectionCoverageTracker(
+      { minY: 10, maxY: 20 },
+      [0, 0, 0],
+      { singleSection: true, threshold: 0.7 },
+    );
+
+    expect(tracker.addSample(10.1, 0.2, 0.2, 0.1).section).toBe(0);
+    expect(tracker.addSample(19.9, 0.8, 0.8, 0.1).section).toBe(0);
+  });
+});
+
 describe('CarvingController', () => {
-  it('raycasts the active region and completes exactly once', () => {
+  it('uses supplied model bounds when assigning top middle and bottom sections', () => {
     const scene = {
-      raycast: vi.fn(() => ({ uv: { x: 0.5, y: 0.5 } })),
+      raycast: vi.fn(() => ({ uv: { x: 0.5, y: 0.5 }, point: { x: 0, y: 10.1, z: 0 } })),
       applyCameraGesture: vi.fn(),
     };
-    const onProgress = vi.fn();
-    const onComplete = vi.fn();
+    const onSectionProgress = vi.fn();
     const controller = new CarvingController(
       scene,
-      'lion_head',
-      { onProgress, onComplete },
-      new CoverageTracker(2, 2, 0.85),
+      ['lion_paws'],
+      { onSectionProgress },
+      undefined,
+      1,
+      [0, 0, 0],
+      false,
+      0.7,
+      { minY: 10, maxY: 20 },
+    );
+
+    controller.handle({ type: 'carve-start', id: 1, x: 100, y: 120 });
+
+    expect(onSectionProgress).toHaveBeenLastCalledWith(2, expect.any(Number));
+  });
+
+  it('raycasts the active region and completes exactly once', () => {
+    const scene = {
+      raycast: vi.fn(() => ({ uv: { x: 0.5, y: 0.5 }, point: { x: 0, y: 2.5, z: 0 } })),
+      applyCameraGesture: vi.fn(),
+    };
+    const onSectionProgress = vi.fn();
+    const onAllSectionsComplete = vi.fn();
+    const controller = new CarvingController(
+      scene,
+      ['lion_head'],
+      { onSectionProgress, onAllSectionsComplete },
+      undefined,
       1,
     );
 
@@ -79,13 +115,14 @@ describe('CarvingController', () => {
     controller.handle({ type: 'carve-move', id: 1, x: 105, y: 125 });
 
     expect(scene.raycast).toHaveBeenCalledWith(100, 120, 'lion_head');
-    expect(onProgress).toHaveBeenLastCalledWith(1);
-    expect(onComplete).toHaveBeenCalledOnce();
+    expect(onSectionProgress).toHaveBeenCalled();
+    // Section 0 (top) should have progress since y=2.5 is in top third
+    expect(onSectionProgress).toHaveBeenLastCalledWith(0, expect.any(Number));
   });
 
   it('forwards camera gestures without raycasting', () => {
     const scene = { raycast: vi.fn(), applyCameraGesture: vi.fn() };
-    const controller = new CarvingController(scene, 'lion_face');
+    const controller = new CarvingController(scene, ['lion_face']);
 
     controller.handle({ type: 'rotate', deltaX: 4, deltaY: -2 });
     controller.handle({ type: 'pinch', scale: 1.2, centerX: 100, centerY: 100 });

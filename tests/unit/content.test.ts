@@ -1,8 +1,20 @@
 import { describe, expect, it } from 'vitest';
 
 import { CULTURE_CARDS, PHASE_CONTENT, SOURCE_LINKS } from '../../src/content/content';
+import { CARVING_PHASE_CONFIG } from '../../src/core/phase-config';
 
 describe('project content', () => {
+  it('keeps interaction rules in one phase configuration record', () => {
+    expect(CARVING_PHASE_CONFIG.polishing).toMatchObject({
+      regions: ['lion_face'],
+      sectionMode: 'single',
+      threshold: 0.7,
+      audio: 'scrape',
+      toolLabel: '磨石',
+    });
+    expect(CARVING_PHASE_CONFIG.finishing.audio).toBe('scrape');
+  });
+
   it('labels every experience phase as an experience summary', () => {
     expect(Object.keys(PHASE_CONTENT)).toEqual([
       'tutorial',

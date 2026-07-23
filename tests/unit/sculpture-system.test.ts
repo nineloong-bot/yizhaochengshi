@@ -1,44 +1,74 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { LION_REGIONS, ROUGH_GROUPS, SculptureSystem } from '../../src/scene/sculpture-system';
+import { SculptureSystem, layerStateForPhase } from '../../src/scene/sculpture-system';
 
 function adapterHarness() {
   return {
-    setVisible: vi.fn(),
-    setMaterialMix: vi.fn(),
-    setLicensedReveal: vi.fn(),
+    applyLayerState: vi.fn(),
     reset: vi.fn(),
   };
 }
 
 describe('SculptureSystem', () => {
-  it('reveals a region and clamps polish', () => {
-    const adapter = { setVisible: vi.fn(), setMaterialMix: vi.fn(), reset: vi.fn() };
-    const sculpture = new SculptureSystem(adapter);
-
-    sculpture.revealRegion('lion_head', 0.6);
-    sculpture.setPolish(2);
-
-    expect(adapter.setMaterialMix).toHaveBeenCalledWith('lion_head', 0.6);
-    expect(sculpture.polish).toBe(1);
+  it('ends roughing with only the retained block embryo visible', () => {
+    expect(layerStateForPhase('roughing', 1, [1, 1, 1])).toMatchObject({
+      blankRetention: [0, 0, 0],
+      embryoVisibility: [1, 1, 1],
+      coarseReveal: [0, 0, 0],
+      fineReveal: [0, 0, 0],
+    });
   });
 
-  it('reveals rough groups progressively during roughing', () => {
-    const adapter = { setVisible: vi.fn(), setMaterialMix: vi.fn(), reset: vi.fn() };
+  it('shapes one section without revealing its neighbours', () => {
+    expect(layerStateForPhase('shaping', 0.25, [0.75, 0, 0])).toMatchObject({
+      embryoVisibility: [0.25, 1, 1],
+      coarseReveal: [0.75, 0, 0],
+      fineReveal: [0, 0, 0],
+    });
+  });
+
+  it('details one section from coarse to fine independently', () => {
+    expect(layerStateForPhase('detailing', 0.2, [0, 0.6, 0])).toMatchObject({
+      embryoVisibility: [0, 0, 0],
+      coarseReveal: [1, 0.4, 1],
+      fineReveal: [0, 0.6, 0],
+    });
+  });
+
+  it('keeps only the fine layer for polishing and finishing', () => {
+    expect(layerStateForPhase('polishing', 0.4, [0.4, 0, 0])).toMatchObject({
+      embryoVisibility: [0, 0, 0], coarseReveal: [0, 0, 0], fineReveal: [1, 1, 1], polish: 0.4,
+    });
+    expect(layerStateForPhase('finishing', 0.4, [0.4, 0, 0])).toMatchObject({
+      embryoVisibility: [0, 0, 0], coarseReveal: [0, 0, 0], fineReveal: [1, 1, 1], polish: 1, finish: 0.4,
+    });
+  });
+
+  it('shows the full block blank during intro and tutorial', () => {
+    for (const phase of ['intro', 'tutorial'] as const) {
+      expect(layerStateForPhase(phase, 0, [0, 0, 0])).toMatchObject({
+        blankRetention: [1, 1, 1],
+        embryoVisibility: [1, 1, 1],
+        coarseReveal: [0, 0, 0],
+        fineReveal: [0, 0, 0],
+      });
+    }
+  });
+
+  it('applies the complete deterministic layer state through one adapter call', () => {
+    const adapter = adapterHarness();
     const sculpture = new SculptureSystem(adapter);
 
-    sculpture.setPhase('roughing', 0.25);
+    sculpture.setPhase('shaping', 0.25, [0.75, 0, 0]);
 
-    expect(adapter.setVisible).toHaveBeenCalledWith('rough_01', false);
-    expect(adapter.setVisible).toHaveBeenCalledWith('rough_03', false);
-    expect(adapter.setVisible).toHaveBeenCalledWith('rough_04', true);
+    expect(adapter.applyLayerState).toHaveBeenCalledOnce();
+    expect(adapter.applyLayerState).toHaveBeenCalledWith(layerStateForPhase('shaping', 0.25, [0.75, 0, 0]));
   });
 
   it('reset restores adapter state and sculpture progress', () => {
-    const adapter = { setVisible: vi.fn(), setMaterialMix: vi.fn(), reset: vi.fn() };
+    const adapter = adapterHarness();
     const sculpture = new SculptureSystem(adapter);
-    sculpture.revealRegion('lion_face', 0.8);
-    sculpture.setPolish(0.7);
+    sculpture.setPhase('polishing', 0.7);
 
     sculpture.reset();
 
@@ -46,51 +76,15 @@ describe('SculptureSystem', () => {
     expect(sculpture.polish).toBe(0);
   });
 
-  it('applies polishing progress to every finished region', () => {
-    const adapter = { setVisible: vi.fn(), setMaterialMix: vi.fn(), reset: vi.fn() };
-    const sculpture = new SculptureSystem(adapter);
-
-    sculpture.setPolish(0.45);
-
-    expect(adapter.setMaterialMix).toHaveBeenCalledWith('lion_head', 0.45);
-    expect(adapter.setMaterialMix).toHaveBeenCalledWith('lion_face', 0.45);
-  });
-
-  it('force-completes prior visuals while keeping finishing progress-driven', () => {
+  it('keeps finishing material progress driven through the layer state', () => {
     const adapter = adapterHarness();
     const sculpture = new SculptureSystem(adapter);
 
-    sculpture.setPhase('shaping', 0);
-    ROUGH_GROUPS.forEach((name) => expect(adapter.setVisible).toHaveBeenCalledWith(name, false));
+    sculpture.setPhase('finishing', 0.45);
 
-    adapter.setMaterialMix.mockClear();
-    sculpture.setPhase('detailing', 0);
-    for (const region of ['lion_head', 'lion_chest', 'lion_paws'] as const) {
-      expect(adapter.setMaterialMix).toHaveBeenCalledWith(region, 1);
-    }
-
-    adapter.setMaterialMix.mockClear();
-    sculpture.setPhase('polishing', 0);
-    LION_REGIONS.forEach((region) => expect(adapter.setMaterialMix).toHaveBeenCalledWith(region, 1));
-    expect(adapter.setLicensedReveal).toHaveBeenLastCalledWith(1, 0, 0);
-
-    sculpture.setPhase('finishing', 0);
-    expect(adapter.setLicensedReveal).toHaveBeenLastCalledWith(1, 1, 0);
-    sculpture.setPhase('finishing', 0.4);
-    expect(adapter.setLicensedReveal).toHaveBeenLastCalledWith(1, 1, 0.4);
-  });
-
-  it('progressively reveals the licensed lion while keeping it rough before polishing', () => {
-    const adapter = adapterHarness();
-    const sculpture = new SculptureSystem(adapter);
-
-    sculpture.setPhase('tutorial', 0.8);
-    expect(adapter.setLicensedReveal).toHaveBeenLastCalledWith(0, 0, 0);
-    sculpture.setPhase('roughing', 0.5);
-    expect(adapter.setLicensedReveal).toHaveBeenLastCalledWith(expect.closeTo(0.125), 0, 0);
-    sculpture.setPhase('detailing', 0.5);
-    expect(adapter.setLicensedReveal).toHaveBeenLastCalledWith(expect.closeTo(0.75), 0, 0);
-    sculpture.setPhase('polishing', 0.5);
-    expect(adapter.setLicensedReveal).toHaveBeenLastCalledWith(1, 0.5, 0);
+    expect(sculpture.polish).toBe(1);
+    expect(adapter.applyLayerState).toHaveBeenLastCalledWith(expect.objectContaining({
+      fineReveal: [1, 1, 1], polish: 1, finish: 0.45,
+    }));
   });
 });

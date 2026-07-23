@@ -50,14 +50,21 @@ function cameraSnapshot(pointers: readonly PointerSample[]): CameraSnapshot {
   };
 }
 
+export type InteractionMode = 'carve' | 'rotate';
+
 export class GestureInterpreter {
   private readonly pointers = new Map<number, TrackedPointer>();
   private mode: GestureMode = 'idle';
+  private interactionMode: InteractionMode = 'carve';
   private previousCamera?: CameraSnapshot;
   private readonly pendingCameraPointers = new Set<number>();
   private lastTap?: TapRecord;
 
-  down(id: number, x: number, y: number, hitsSculpture: boolean, time = performance.now()): GestureEvent {
+  setInteractionMode(mode: InteractionMode): void {
+    this.interactionMode = mode;
+  }
+
+  down(id: number, x: number, y: number, time = performance.now()): GestureEvent {
     if (this.pointers.has(id)) return IDLE;
 
     if (this.pointers.size === 0) {
@@ -71,8 +78,9 @@ export class GestureInterpreter {
         this.mode = 'suppressed';
         return { type: 'double-tap', x, y };
       }
-      this.mode = hitsSculpture ? 'carve' : 'rotate';
-      return hitsSculpture
+      const shouldCarve = this.interactionMode === 'carve';
+      this.mode = shouldCarve ? 'carve' : 'rotate';
+      return shouldCarve
         ? { type: 'carve-start', id, x, y }
         : { type: 'rotate-start', id, x, y };
     }
@@ -160,12 +168,12 @@ export class GestureInterpreter {
     return IDLE;
   }
 
-  handlePointerDown(event: PointerEvent, hitsSculpture: boolean): GestureEvent {
+  handlePointerDown(event: PointerEvent): GestureEvent {
     const target = event.currentTarget;
     if (target instanceof Element && 'setPointerCapture' in target) {
       (target as Element & { setPointerCapture(id: number): void }).setPointerCapture(event.pointerId);
     }
-    return this.down(event.pointerId, event.clientX, event.clientY, hitsSculpture, event.timeStamp);
+    return this.down(event.pointerId, event.clientX, event.clientY, event.timeStamp);
   }
 
   handlePointerMove(event: PointerEvent): GestureEvent {

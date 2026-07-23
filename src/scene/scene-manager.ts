@@ -3,9 +3,11 @@ import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
 import { QUALITY_PROFILES } from '../performance/quality-controller';
+import { phaseConfig } from '../core/phase-config';
 import type { GamePhase } from '../core/game-state';
 import { EffectsSystem } from './effects-system';
-import { LION_REGIONS, ROUGH_GROUPS, SculptureSystem, type LionRegion, type SculptureAdapter } from './sculpture-system';
+import { createBlockBlank, createHitRegions, prepareSculptureLayers, type BlockBlank } from './sculpture-layers';
+import { SculptureSystem, type LionRegion, type SculptureAdapter, type SculptureLayerState } from './sculpture-system';
 
 export type QualityTier = 'low' | 'medium' | 'high';
 
@@ -39,6 +41,20 @@ export interface SceneManagerDependencies {
   requestFrame?: (callback: FrameRequestCallback) => number;
   cancelFrame?: (handle: number) => void;
   loadModel?: (url: string, onProgress: (fraction: number) => void) => Promise<GLTF>;
+}
+
+export interface SculptureLayerDebugState {
+  blankVisible: boolean;
+  visibleRemovableBlocks: number;
+  visibleEmbryoBlocks: number;
+  coarseVisible: boolean;
+  fineVisible: boolean;
+  coarseSections: [number, number, number];
+  fineSections: [number, number, number];
+  layerBounds: {
+    fine: { min: [number, number, number]; max: [number, number, number] };
+    coarse: { min: [number, number, number]; max: [number, number, number] };
+  };
 }
 
 const ASSET_COUNT = 2;
@@ -87,66 +103,184 @@ export async function loadAssetWithRetry<T>(
 class ThreeSculptureAdapter implements SculptureAdapter {
   private readonly roughColor = new THREE.Color(0xb4aa97);
   private readonly polishedColor = new THREE.Color(0xf0eadc);
-  private readonly clipping = new WeakMap<THREE.MeshStandardMaterial, {
-    plane: THREE.Plane;
-    clipped: THREE.Plane[];
-    unclipped: THREE.Plane[];
-  }>();
+  private blockBlank?: BlockBlank;
+  private canonicalBounds?: THREE.Box3;
+  private lastLayerState?: SculptureLayerState;
 
   constructor(private readonly root: THREE.Group) {}
 
-  setVisible(name: string, visible: boolean): void {
-    const object = this.root.getObjectByName(name);
-    if (object) object.visible = visible;
+  configureLayers(blockBlank: BlockBlank, bounds: THREE.Box3): void {
+    this.blockBlank = blockBlank;
+    this.canonicalBounds = bounds.clone();
   }
 
-  setMaterialMix(name: LionRegion, mix: number): void {
-    const mesh = this.root.getObjectByName(name) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | undefined;
-    if (!mesh?.isMesh) return;
-    mesh.visible = true;
-    mesh.material.color.copy(this.roughColor).lerp(this.polishedColor, mix);
-    mesh.material.roughness = THREE.MathUtils.lerp(0.96, 0.38, mix);
-  }
-
-  setLicensedReveal(reveal: number, polish: number, finish: number): void {
-    const licensed = this.root.getObjectByName('licensed_lion_scan');
-    if (!licensed) return;
-    const visible = reveal > 0;
-    const cutoff = THREE.MathUtils.lerp(-0.05, 2.95, reveal);
-    licensed.traverse((object) => {
+  applyLayerState(state: SculptureLayerState): void {
+    this.lastLayerState = {
+      ...state,
+      blankRetention: [...state.blankRetention],
+      embryoVisibility: [...state.embryoVisibility],
+      coarseReveal: [...state.coarseReveal],
+      fineReveal: [...state.fineReveal],
+      guideSections: [...state.guideSections],
+    };
+    this.applyBlankState(state);
+    const shaping = state.embryoVisibility.some((value) => value > 0);
+    this.setLayerSections('coarse_lion', state.coarseReveal, shaping ? 'bottom' : 'top');
+    this.setLayerSections('fine_lion', state.fineReveal, 'bottom');
+    const fine = this.root.getObjectByName('fine_lion');
+    fine?.traverse((object) => {
       if (!(object instanceof THREE.Mesh)) return;
-      object.visible = visible;
       const materials = Array.isArray(object.material) ? object.material : [object.material];
       materials.forEach((material) => {
         if (!(material instanceof THREE.MeshStandardMaterial)) return;
-        let clipping = this.clipping.get(material);
-        if (!clipping) {
-          const plane = new THREE.Plane(new THREE.Vector3(0, -1, 0), cutoff);
-          clipping = { plane, clipped: [plane], unclipped: [] };
-          this.clipping.set(material, clipping);
-        }
-        clipping.plane.constant = cutoff;
-        const clippingPlanes = reveal >= 1 ? clipping.unclipped : clipping.clipped;
-        if (material.clippingPlanes !== clippingPlanes) {
-          material.clippingPlanes = clippingPlanes;
-          material.needsUpdate = true;
-        }
-        material.color.copy(this.roughColor).lerp(this.polishedColor, polish);
-        material.roughness = THREE.MathUtils.lerp(0.94, 0.3, polish);
-        material.emissive.setRGB(0.08 * finish, 0.06 * finish, 0.025 * finish);
+        material.color.copy(this.roughColor).lerp(this.polishedColor, state.polish);
+        material.roughness = THREE.MathUtils.lerp(0.94, 0.12, state.polish);
+        material.emissive.setRGB(0.08 * state.finish, 0.06 * state.finish, 0.025 * state.finish);
       });
     });
   }
 
+  getLayerDebugState(): SculptureLayerDebugState {
+    const state = this.lastLayerState;
+    const blank = this.blockBlank;
+    const fine = this.root.getObjectByName('fine_lion');
+    const coarse = this.root.getObjectByName('coarse_lion');
+    const serializeBox = (object: THREE.Object3D | undefined) => {
+      const box = object ? new THREE.Box3().setFromObject(object) : new THREE.Box3();
+      const tuple = (vector: THREE.Vector3): [number, number, number] => (
+        vector.toArray().map((value) => Number(value.toFixed(4))) as [number, number, number]
+      );
+      return { min: tuple(box.min), max: tuple(box.max) };
+    };
+    return {
+      blankVisible: Boolean(blank?.root.visible),
+      visibleRemovableBlocks: blank?.blocks.filter((block) => !block.retained && block.mesh.visible).length ?? 0,
+      visibleEmbryoBlocks: blank?.blocks.filter((block) => block.retained && block.mesh.visible).length ?? 0,
+      coarseVisible: Boolean(coarse?.visible),
+      fineVisible: Boolean(fine?.visible),
+      coarseSections: [...(state?.coarseReveal ?? [0, 0, 0])],
+      fineSections: [...(state?.fineReveal ?? [0, 0, 0])],
+      layerBounds: { fine: serializeBox(fine), coarse: serializeBox(coarse) },
+    };
+  }
+
+  dropNamesForProgress(section: number, previousProgress: number, progress: number): string[] {
+    const blocks = this.blockBlank?.removableBySection[section];
+    if (!blocks) return [];
+    const previousMilestone = Math.floor(THREE.MathUtils.clamp(previousProgress, 0, 1) * 4);
+    const currentMilestone = Math.floor(THREE.MathUtils.clamp(progress, 0, 1) * 4);
+    if (currentMilestone <= previousMilestone) return [];
+    const start = Math.ceil((blocks.length * previousMilestone) / 4);
+    const end = Math.ceil((blocks.length * currentMilestone) / 4);
+    return blocks.slice(start, end).map((block) => block.name);
+  }
+
+  private applyBlankState(state: SculptureLayerState): void {
+    const blank = this.blockBlank;
+    if (!blank) return;
+    const retainedBySection: [typeof blank.blocks, typeof blank.blocks, typeof blank.blocks] = [[], [], []];
+    blank.blocks.forEach((block) => {
+      if (block.retained) retainedBySection[block.section].push(block);
+    });
+    retainedBySection.forEach((section) => section.sort((a, b) => a.name.localeCompare(b.name)));
+    for (let section = 0; section < 3; section += 1) {
+      const removable = blank.removableBySection[section];
+      const removedCount = Math.round(removable.length * (1 - state.blankRetention[section]));
+      removable.forEach((block, index) => {
+        const shouldShow = index >= removedCount;
+        if (!shouldShow && block.mesh.userData.dropActive) return;
+        block.mesh.visible = shouldShow;
+      });
+      const retained = retainedBySection[section];
+      const retainedCount = Math.ceil(retained.length * state.embryoVisibility[section]);
+      retained.forEach((block, index) => { block.mesh.visible = index < retainedCount; });
+    }
+    blank.root.visible = blank.blocks.some((block) => block.mesh.visible);
+  }
+
+  private setLayerSections(
+    name: 'coarse_lion' | 'fine_lion',
+    sections: [number, number, number],
+    direction: 'bottom' | 'top',
+  ): void {
+    const layer = this.root.getObjectByName(name);
+    if (!layer) return;
+    layer.visible = sections.some((value) => value > 0);
+    const bounds = this.canonicalBounds ?? new THREE.Box3().setFromObject(layer);
+    layer.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      materials.forEach((material) => {
+        if (!(material instanceof THREE.MeshStandardMaterial)) return;
+        material.userData.layerSectionValues = [...sections];
+        material.userData.layerSectionDirection = direction;
+        const uniforms = material.userData.layerSectionUniforms;
+        if (uniforms) {
+          uniforms.uLayerSec0.value = sections[0];
+          uniforms.uLayerSec1.value = sections[1];
+          uniforms.uLayerSec2.value = sections[2];
+          uniforms.uLayerDirection.value = direction === 'bottom' ? 1 : -1;
+        }
+        if (material.userData.layerSectionShaderInjected) return;
+        material.onBeforeCompile = (shader) => {
+          const values = material.userData.layerSectionValues as [number, number, number];
+          shader.uniforms.uLayerMinY = { value: bounds.min.y };
+          shader.uniforms.uLayerMaxY = { value: bounds.max.y };
+          shader.uniforms.uLayerSec0 = { value: values[0] };
+          shader.uniforms.uLayerSec1 = { value: values[1] };
+          shader.uniforms.uLayerSec2 = { value: values[2] };
+          shader.uniforms.uLayerDirection = { value: material.userData.layerSectionDirection === 'bottom' ? 1 : -1 };
+          shader.vertexShader = shader.vertexShader
+            .replace('#include <common>', '#include <common>\nvarying float vLayerWorldY;')
+            .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLayerWorldY = (modelMatrix * vec4(transformed, 1.0)).y;');
+          shader.fragmentShader = shader.fragmentShader
+            .replace('#include <common>', [
+              '#include <common>',
+              'uniform float uLayerMinY;',
+              'uniform float uLayerMaxY;',
+              'uniform float uLayerSec0;',
+              'uniform float uLayerSec1;',
+              'uniform float uLayerSec2;',
+              'uniform float uLayerDirection;',
+              'varying float vLayerWorldY;',
+            ].join('\n'))
+            .replace('#include <clipping_planes_fragment>', [
+              '#include <clipping_planes_fragment>',
+              'float layerRange = max(0.0001, uLayerMaxY - uLayerMinY);',
+              'float layerY = clamp((vLayerWorldY - uLayerMinY) / layerRange, 0.0, 0.999999);',
+              'float layerScaled = layerY * 3.0;',
+              'float layerLocal = fract(layerScaled);',
+              'float layerValue = layerScaled >= 2.0 ? uLayerSec0 : (layerScaled >= 1.0 ? uLayerSec1 : uLayerSec2);',
+              'bool layerVisible = uLayerDirection > 0.0 ? layerLocal <= layerValue : layerLocal >= (1.0 - layerValue);',
+              'if (!layerVisible) discard;',
+            ].join('\n'));
+          material.userData.layerSectionUniforms = {
+            uLayerSec0: shader.uniforms.uLayerSec0,
+            uLayerSec1: shader.uniforms.uLayerSec1,
+            uLayerSec2: shader.uniforms.uLayerSec2,
+            uLayerDirection: shader.uniforms.uLayerDirection,
+          };
+        };
+        material.userData.layerSectionShaderInjected = true;
+        material.needsUpdate = true;
+      });
+    });
+  }
+
+  getScanBounds(): { minY: number; maxY: number } {
+    const bounds = this.canonicalBounds;
+    return bounds ? { minY: bounds.min.y, maxY: bounds.max.y } : { minY: 0, maxY: 2.8 };
+  }
+
   reset(): void {
-    ROUGH_GROUPS.forEach((name) => this.setVisible(name, true));
-    LION_REGIONS.forEach((name) => this.setMaterialMix(name, 0));
+    this.lastLayerState = undefined;
   }
 }
 
 export class SceneManager {
   readonly sculpture: SculptureSystem;
   readonly effects: EffectsSystem;
+  private readonly sculptureAdapter: ThreeSculptureAdapter;
 
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(35, 1, 0.1, 100);
@@ -189,7 +323,8 @@ export class SceneManager {
   ) {
     this.sculptureRoot.name = 'sculpture_root';
     this.scene.add(this.sculptureRoot);
-    this.sculpture = new SculptureSystem(new ThreeSculptureAdapter(this.sculptureRoot));
+    this.sculptureAdapter = new ThreeSculptureAdapter(this.sculptureRoot);
+    this.sculpture = new SculptureSystem(this.sculptureAdapter);
     this.effects = new EffectsSystem(this.scene, this.sculptureRoot, undefined, quality);
   }
 
@@ -207,6 +342,15 @@ export class SceneManager {
 
   get coverageProjectionBuildCount(): number {
     return this.projectionBuilds;
+  }
+
+  getLayerDebugState(): SculptureLayerDebugState {
+    return this.sculptureAdapter.getLayerDebugState();
+  }
+
+  dropSectionBlocks(section: number, previousProgress: number, progress: number): void {
+    const names = this.sculptureAdapter.dropNamesForProgress(section, previousProgress, progress);
+    names.forEach((name) => this.effects.dropBlock(name));
   }
 
   async mount(container: HTMLElement): Promise<void> {
@@ -236,7 +380,9 @@ export class SceneManager {
       ]);
       this.prepareLion(lion.scene);
       tools.scene.name = 'carving_tools';
+      tools.scene.scale.setScalar(0.55);
       this.toolRoot = tools.scene;
+      this.toolRoot.visible = false;
       this.scene.add(this.toolRoot);
       this.effects.setToolVisual(this.toolRoot);
       this.setToolPhase(this.toolPhase);
@@ -292,8 +438,9 @@ export class SceneManager {
     const chisel = this.toolRoot.getObjectByName('chisel');
     const hammer = this.toolRoot.getObjectByName('hammer');
     const polishingStone = this.toolRoot.getObjectByName('polishing_stone');
-    const chiselActive = ['tutorial', 'roughing', 'shaping', 'detailing'].includes(phase);
-    const polishActive = phase === 'polishing' || phase === 'finishing';
+    const toolKind = phaseConfig(phase)?.toolKind;
+    const chiselActive = toolKind === 'chisel';
+    const polishActive = toolKind === 'stone';
     if (chisel) chisel.visible = chiselActive;
     if (hammer) hammer.visible = chiselActive;
     if (polishingStone) polishingStone.visible = polishActive;
@@ -302,9 +449,18 @@ export class SceneManager {
 
   positionTool(point: { x: number; y: number; z: number }): void {
     if (!this.toolRoot) return;
+    this.toolRoot.visible = true;
     this.toolRoot.position.set(point.x, point.y, point.z);
     this.toolRoot.rotation.set(-0.35, 0, -0.55);
     this.effects.setToolVisual(this.toolRoot);
+  }
+
+  hideTool(): void {
+    if (this.toolRoot) this.toolRoot.visible = false;
+  }
+
+  getModelBounds(): { minY: number; maxY: number } {
+    return this.sculptureAdapter.getScanBounds();
   }
 
   applyCameraGesture({ deltaX = 0, deltaY = 0, scale = 1, panX = 0, panY = 0 }: CameraGesture): void {
@@ -430,35 +586,6 @@ export class SceneManager {
   }
 
   private createProxySculpture(): void {
-    const regionMaterial = () => new THREE.MeshStandardMaterial({ color: 0xb4aa97, roughness: 0.96 });
-    const definitions: Array<[LionRegion, THREE.BufferGeometry, [number, number, number], [number, number, number]]> = [
-      ['lion_head', new THREE.SphereGeometry(0.62, 20, 14), [0, 2.18, 0], [1, 1, 0.9]],
-      ['lion_chest', new THREE.SphereGeometry(0.72, 20, 14), [0, 1.25, 0], [1, 1.25, 0.78]],
-      ['lion_paws', new THREE.BoxGeometry(1.25, 0.42, 0.68, 4, 2, 3), [0, 0.42, 0.18], [1, 1, 1]],
-      ['lion_mane', new THREE.TorusGeometry(0.55, 0.16, 10, 24), [0, 1.95, -0.03], [1, 1.12, 0.82]],
-      ['lion_face', new THREE.SphereGeometry(0.42, 20, 14), [0, 2.18, 0.37], [1, 0.82, 0.55]],
-    ];
-    definitions.forEach(([name, geometry, position, scale]) => {
-      const mesh = new THREE.Mesh(geometry, regionMaterial());
-      mesh.name = name;
-      mesh.position.set(...position);
-      mesh.scale.set(...scale);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      this.sculptureRoot.add(mesh);
-    });
-
-    const roughMaterial = new THREE.MeshStandardMaterial({ color: 0x948a78, roughness: 1 });
-    ROUGH_GROUPS.forEach((name, index) => {
-      const block = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.64, 0.58), roughMaterial);
-      block.name = name;
-      const column = index % 3;
-      const row = Math.floor(index / 3);
-      block.position.set((column - 1) * 0.62, 0.42 + row * 0.63, (index % 2 ? -1 : 1) * 0.34);
-      block.rotation.set(index * 0.07, index * 0.13, index * 0.04);
-      block.castShadow = true;
-      this.sculptureRoot.add(block);
-    });
     this.sculpture.reset();
   }
 
@@ -473,24 +600,15 @@ export class SceneManager {
   }
 
   private prepareLion(root: THREE.Group): void {
-    const bounds = new THREE.Box3().setFromObject(root);
-    const size = bounds.getSize(new THREE.Vector3());
-    const center = bounds.getCenter(new THREE.Vector3());
-    const scale = 2.8 / Math.max(size.y, 0.001);
-    root.position.copy(center).multiplyScalar(-1);
-    const normalized = new THREE.Group();
-    normalized.name = 'licensed_lion_scan';
-    normalized.scale.setScalar(scale);
-    normalized.position.y = 1.42;
-    normalized.add(root);
-    normalized.traverse((object) => {
-      if (object instanceof THREE.Mesh) {
-        object.material = new THREE.MeshStandardMaterial({ color: 0xb4aa97, roughness: 0.94, metalness: 0 });
-        object.castShadow = true;
-        object.receiveShadow = true;
-      }
-    });
-    this.sculptureRoot.add(normalized);
+    const prepared = prepareSculptureLayers(root, 2.8);
+    prepared.coarse.visible = false;
+    const blank = createBlockBlank(prepared.fine, prepared.bounds);
+    prepared.root.add(blank.root);
+    prepared.root.add(createHitRegions(prepared.bounds));
+    this.sculptureRoot.add(prepared.root);
+    this.sculptureAdapter.configureLayers(blank, prepared.bounds);
+    this.effects.registerDropTargets(blank.removableBySection.flat().map((block) => block.name));
+
     this.invalidateCoverageProjection();
     this.sculpture.setPhase('intro', 0);
   }
@@ -527,14 +645,20 @@ export class SceneManager {
       this.renderer.setPixelRatio(Math.min(ratio, profile.pixelRatioCap));
       this.renderer.shadowMap.enabled = profile.shadows;
     }
+    const licensedScan = this.sculptureRoot.getObjectByName('fine_lion');
     this.scene.traverse((object) => {
       if (object instanceof THREE.DirectionalLight) object.castShadow = profile.shadows;
       if (!(object instanceof THREE.Mesh)) return;
-      object.castShadow = profile.shadows;
-      object.receiveShadow = profile.shadows;
+      // Skip licensed scan — its flatShading is controlled by game phase
+      const isLicensedScan = licensedScan && (object === licensedScan || licensedScan.children.includes(object));
+      if (!isLicensedScan) {
+        object.castShadow = profile.shadows;
+        object.receiveShadow = profile.shadows;
+      }
       const materials = Array.isArray(object.material) ? object.material : [object.material];
       materials.forEach((material) => {
         if (!(material instanceof THREE.MeshStandardMaterial)) return;
+        if (isLicensedScan) return;
         const flatShading = profile.materialDetail === 'basic';
         const dithering = profile.materialDetail === 'full';
         const precision = profile.materialDetail === 'full'

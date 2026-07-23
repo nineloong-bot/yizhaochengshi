@@ -2,11 +2,10 @@ import * as THREE from 'three';
 
 import { QUALITY_PROFILES } from '../performance/quality-controller';
 import type { QualityTier } from './scene-manager';
-import { ROUGH_GROUPS } from './sculpture-system';
 
 const MAX_PARTICLES = QUALITY_PROFILES.high.particleCap;
 const PARTICLES_PER_KIND = MAX_PARTICLES / 2;
-const PREPARED_ROUGH_GROUPS = new Set(ROUGH_GROUPS);
+const DROP_DURATION_SECONDS = 0.45;
 
 interface Particle {
   readonly mesh: THREE.Mesh;
@@ -35,6 +34,7 @@ export class EffectsSystem {
   private readonly dustParticles: Particle[];
   private readonly allParticles: Particle[];
   private readonly drops: DropAnimation[] = [];
+  private readonly dropTargets = new Set<string>();
   private toolStartZ = 0;
   private toolVisual?: THREE.Object3D;
   private particleCap: number;
@@ -93,8 +93,13 @@ export class EffectsSystem {
     this.emit(this.dustParticles, point, 8, 0.7, 0.62);
   }
 
+  registerDropTargets(names: readonly string[]): void {
+    this.dropTargets.clear();
+    names.forEach((name) => this.dropTargets.add(name));
+  }
+
   dropBlock(name: string): boolean {
-    if (!PREPARED_ROUGH_GROUPS.has(name)) return false;
+    if (!this.dropTargets.has(name)) return false;
     const object = this.roughRoot.getObjectByName(name);
     if (!object || this.drops.some((drop) => drop.object === object)) return false;
     this.drops.push({
@@ -105,6 +110,7 @@ export class EffectsSystem {
       elapsed: 0,
       active: true,
     });
+    object.userData.dropActive = true;
     return true;
   }
 
@@ -147,8 +153,9 @@ export class EffectsSystem {
       drop.object.position.y = drop.startY - 4.2 * drop.elapsed * drop.elapsed;
       drop.object.rotation.x = drop.startRotationX + drop.elapsed * 2.8;
       drop.object.rotation.z = drop.startRotationZ + drop.elapsed * 1.7;
-      if (drop.elapsed >= 0.7) {
+      if (drop.elapsed >= DROP_DURATION_SECONDS) {
         drop.object.visible = false;
+        drop.object.userData.dropActive = false;
         drop.active = false;
       }
     }
@@ -174,6 +181,7 @@ export class EffectsSystem {
       drop.object.rotation.x = drop.startRotationX;
       drop.object.rotation.z = drop.startRotationZ;
       drop.object.visible = true;
+      drop.object.userData.dropActive = false;
     }
     this.drops.length = 0;
     this.recoilRemaining = 0;
