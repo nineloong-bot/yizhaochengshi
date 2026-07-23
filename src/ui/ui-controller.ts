@@ -94,7 +94,7 @@ export class UIController {
         <p>模型已自动重试一次。可以重新加载，或先阅读曲阳石雕介绍。</p>
         <div class="recovery-actions">
           <button type="button" data-action="reload">重新加载</button>
-          <a class="text-link" href="/fallback.html">阅读曲阳石雕介绍</a>
+          <a class="text-link" href="${import.meta.env.BASE_URL}fallback.html">阅读曲阳石雕介绍</a>
         </div>
       </section>`;
   }

@@ -1,11 +1,12 @@
 export const MUTE_STORAGE_KEY = 'yizaocengshi.audio-muted.v1';
 export const VIBRATION_STORAGE_KEY = 'yizaocengshi.vibration-enabled.v1';
 
+const BASE = import.meta.env.BASE_URL;
 const SAMPLE_URLS = {
-  hit1: '/audio/stone-hit-1.ogg',
-  hit2: '/audio/stone-hit-2.ogg',
-  scrape: '/audio/stone-scrape.ogg',
-  workshop: '/audio/workshop.ogg',
+  hit1: BASE + 'audio/stone-hit-1.ogg',
+  hit2: BASE + 'audio/stone-hit-2.ogg',
+  scrape: BASE + 'audio/stone-scrape.ogg',
+  workshop: BASE + 'audio/workshop.ogg',
 } as const;
 
 type SampleName = keyof typeof SAMPLE_URLS;

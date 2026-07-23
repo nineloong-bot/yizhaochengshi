@@ -402,8 +402,8 @@ export class SceneManager {
       this.renderLoop();
 
       const [lion, tools] = await Promise.all([
-        this.loadModel('/models/quyang-lion.glb', 0),
-        this.loadModel('/models/carving-tools.glb', 1),
+        this.loadModel(import.meta.env.BASE_URL + 'models/quyang-lion.glb', 0),
+        this.loadModel(import.meta.env.BASE_URL + 'models/carving-tools.glb', 1),
       ]);
       this.prepareLion(lion.scene);
       tools.scene.name = 'carving_tools';

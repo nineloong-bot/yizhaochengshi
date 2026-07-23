@@ -18,7 +18,7 @@ function supportsWebGL(): boolean {
 
 async function renderFallback(appRoot: HTMLElement): Promise<void> {
   try {
-    const response = await fetch('/fallback.html');
+    const response = await fetch(import.meta.env.BASE_URL + 'fallback.html');
     const html = await response.text();
     const parsed = new DOMParser().parseFromString(html, 'text/html');
     const fallback = parsed.querySelector('main');
